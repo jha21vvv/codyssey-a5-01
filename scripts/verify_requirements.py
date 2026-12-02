@@ -31,14 +31,18 @@ def _configure_utf8() -> None:
 
 
 def _check_markdown_relative_images() -> Dict[str, object]:
-    """주요 마크다운 문서에 절대경로(file:///) 이미지가 없는지 검사한다."""
+    """주요 마크다운 문서에 절대경로(file:///) 이미지가 없고 모든 상대경로 파일이 실존하는지 검사한다."""
     md_files = [
         PROJECT_ROOT / "README.md",
         PROJECT_ROOT / "스터디.md",
         PROJECT_ROOT / "REPORT.md",
+        PROJECT_ROOT / "study" / "핵심_코드_스터디.md",
+        PROJECT_ROOT / "study" / "3개월차_주니어_완전정복_가이드.md",
     ]
     violations: List[str] = []
+    missing_targets: List[str] = []
     checked = 0
+    total_images = 0
     pattern = re.compile(r"!\[[^\]]*\]\(([^)]+)\)")
 
     for md_path in md_files:
@@ -47,13 +51,18 @@ def _check_markdown_relative_images() -> Dict[str, object]:
         checked += 1
         text = md_path.read_text(encoding="utf-8")
         for match in pattern.findall(text):
+            total_images += 1
             if match.startswith("file:///") or re.match(r"^[A-Za-z]:\\", match):
                 violations.append(f"{md_path.name}: {match}")
+            else:
+                resolved = (md_path.parent / match).resolve()
+                if not resolved.exists():
+                    missing_targets.append(f"{md_path.name} -> {match}")
 
     return {
-        "name": "Markdown 상대경로 이미지 규칙",
-        "passed": len(violations) == 0 and checked > 0,
-        "detail": f"검사 문서 {checked}건, 절대경로 위반 {len(violations)}건",
+        "name": "9. Markdown 상대경로 & 이미지 실존 검증",
+        "passed": len(violations) == 0 and len(missing_targets) == 0 and checked > 0,
+        "detail": f"문서 {checked}건, 이미지 {total_images}건 검사 (절대경로 {len(violations)}건, 깨진 링크 {len(missing_targets)}건)",
     }
 
 
