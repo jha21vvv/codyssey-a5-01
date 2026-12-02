@@ -487,6 +487,116 @@ def generate_06_rf_gridsearch(out_dir: Path) -> Path:
     return save_path
 
 
+def generate_07_customer_walkthrough(out_dir: Path) -> Path:
+    """07. 실제 고객 1명(김철수)이 회귀·분류 파이프라인을 통과하며 가공·판정되는 전 과정 도해."""
+    fig, ax = plt.subplots(figsize=(14.5, 7.6), dpi=160)
+    ax.set_xlim(0, 1.0)
+    ax.set_ylim(0, 1.0)
+    ax.axis("off")
+
+    ax.text(
+        0.5, 0.955,
+        "07. 고객 1명(김철수)이 회귀 · 분류 파이프라인을 통과하며 가공되고 결론이 나는 전 과정",
+        ha="center", va="center", fontsize=14, fontweight="bold", color="#1B2631",
+    )
+
+    # Step 0: Raw Input
+    _draw_box(
+        ax, 0.03, 0.77, 0.94, 0.13,
+        "STEP 0. 원시 입력 데이터 (6개 피처 그대로 입력)",
+        "나이: 31세  |  연봉: 2,400만 원  |  소비점수: 75점  |  부채비율: 0.82  |  카드수: 5장  |  최근 6개월 연체: 2회",
+        "#FEF9E7", "#B7950B", "#7D6608", 10,
+    )
+
+    # Step 1: AgeGroupFeatureAdder
+    _draw_box(
+        ax, 0.03, 0.59, 0.27, 0.13,
+        "STEP 1. 파생 범주 생성",
+        "AgeGroupFeatureAdder\n나이 31세 -> age_group = '30s'",
+        "#EBF5FB", "#2471A3", "#154360", 9.5,
+    )
+
+    # Step 2: ColumnTransformer (2 sub-lanes)
+    _draw_box(
+        ax, 0.34, 0.59, 0.35, 0.13,
+        "STEP 2-A. 수치형 전처리 (6개)",
+        "SimpleImputer(중앙값) -> StandardScaler\n[-0.95, -1.36, +0.86, +1.10, 0.00, +2.12]",
+        "#E8F8F5", "#148F77", "#0E6251", 9.2,
+    )
+    _draw_box(
+        ax, 0.72, 0.59, 0.25, 0.13,
+        "STEP 2-B. 범주형 전처리 (1개)",
+        "OneHotEncoder ('30s')\n[0, 1, 0, 0, 0] (5칸 스위치)",
+        "#E8F8F5", "#148F77", "#0E6251", 9.2,
+    )
+
+    _draw_arrow(ax, 0.16, 0.77, 0.16, 0.72)
+    _draw_arrow(ax, 0.30, 0.655, 0.34, 0.655)
+    _draw_arrow(ax, 0.69, 0.655, 0.72, 0.655)
+
+    # Merged Vector
+    _draw_box(
+        ax, 0.15, 0.42, 0.70, 0.11,
+        "STEP 3. 전처리 완료: 11개 숫자 벡터로 합체 (수치 6개 + 원핫 5개)",
+        "[-0.95, -1.36, +0.86, +1.10, 0.00, +2.12,   0, 1, 0, 0, 0]   (동일 벡터를 두 모델에 동시 전달!)",
+        "#F2F4F4", "#34495E", "#1C2833", 9.5,
+    )
+    _draw_arrow(ax, 0.50, 0.59, 0.50, 0.53)
+    _draw_arrow(ax, 0.84, 0.59, 0.72, 0.53)
+
+    # Branch A: Regression
+    ax.add_patch(
+        patches.FancyBboxPatch(
+            (0.03, 0.05), 0.44, 0.31,
+            boxstyle="round,pad=0.015,rounding_size=0.025",
+            facecolor="#F4ECF7", edgecolor="#7D3C98", linewidth=1.8,
+        )
+    )
+    ax.text(0.25, 0.325, "분기 A. 신용 점수 예측 (회귀: Ridge)", ha="center", fontsize=11, fontweight="bold", color="#4A235A")
+    _draw_box(
+        ax, 0.06, 0.18, 0.38, 0.11,
+        "가중치 곱셈 계산",
+        "375 + (-1.36x58) + (+2.12x-35) + (+1.10x-29)\n= 약 190점 (0~1000점 범위 clip)",
+        "#FFFFFF", "#7D3C98", "#4A235A", 8.8,
+    )
+    _draw_box(
+        ax, 0.06, 0.07, 0.38, 0.085,
+        "최종 회귀 결론: 예상 신용 점수 190점",
+        "하위 위험 구간 -> 우대 금리 불가 / 한도 대폭 축소",
+        "#E8DAEF", "#7D3C98", "#4A235A", 9.0,
+    )
+
+    # Branch B: Classification
+    ax.add_patch(
+        patches.FancyBboxPatch(
+            (0.53, 0.05), 0.44, 0.31,
+            boxstyle="round,pad=0.015,rounding_size=0.025",
+            facecolor="#EAFAF1", edgecolor="#1E8449", linewidth=1.8,
+        )
+    )
+    ax.text(0.75, 0.325, "분기 B. 연체 위험 예측 (분류: RandomForest)", ha="center", fontsize=11, fontweight="bold", color="#145A32")
+    _draw_box(
+        ax, 0.56, 0.18, 0.38, 0.11,
+        "100그루 결정나무 다수결 확률 산출",
+        "100그루 중 78그루가 '연체(1)' 투표\n-> 예측 연체 확률 p = 0.78 (78%)",
+        "#FFFFFF", "#1E8449", "#145A32", 8.8,
+    )
+    _draw_box(
+        ax, 0.56, 0.07, 0.38, 0.085,
+        "최종 분류 결론: 대출 자동 거절 (p >= 0.50)",
+        "정책 기준: <0.16 승인 | 0.16~0.50 보류 | >=0.50 거절",
+        "#FADBD8", "#C0392B", "#78281F", 9.0,
+    )
+
+    _draw_arrow(ax, 0.35, 0.42, 0.25, 0.36, "#7D3C98")
+    _draw_arrow(ax, 0.65, 0.42, 0.75, 0.36, "#1E8449")
+
+    save_path = out_dir / "07_customer_pipeline_walkthrough.png"
+    fig.savefig(save_path, bbox_inches="tight")
+    plt.close(fig)
+    return save_path
+
+
 def main() -> None:
     """모든 아키텍처 및 개념 원리 다이어그램 PNG를 diagrams/ 폴더에 생성한다."""
     configure_korean_font()
@@ -498,6 +608,7 @@ def main() -> None:
         generate_04_imbalance_and_regularization,
         generate_05_cm_roc_guide,
         generate_06_rf_gridsearch,
+        generate_07_customer_walkthrough,
     ]
     for gen in generators:
         path = gen(DEFAULT_DIAGRAM_DIR)
