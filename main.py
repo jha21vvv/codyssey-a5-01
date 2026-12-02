@@ -26,6 +26,7 @@ from src.regression_models import train_and_evaluate_regression
 from src.visualization import (
     plot_alpha_coefficient_paths,
     plot_confusion_matrices,
+    plot_cost_threshold_curve,
     plot_feature_importance,
     plot_roc_auc_curves,
 )
@@ -121,10 +122,20 @@ def run_full_pipeline(
                 clf_results["feature_importance"],
                 output_dir / "feature_importance.png",
             ),
+            plot_cost_threshold_curve(
+                clf_results["cost_threshold_analysis"],
+                output_dir / "threshold_cost_curve.png",
+            ),
         ]
         generated_plots = [str(p) for p in plot_files]
 
-    # [1차]: 데이터셋 통계·회귀 지표·분류 비교표·최적 RF 정보·상위 6개 특징 중요도를 JSON 구조로 조립합니다.
+    # [1차]: JSON 용량 최적화를 위해 비용 임계값 분석에서 전체 91개 스윕 배열을 제외한 요약본을 추출합니다.
+    # [2차]: 요약 보고서 JSON에는 핵심 비교 결과만 깔끔히 담고 긴 시뮬레이션 표는 생략합니다.
+    cost_summary = {
+        k: v for k, v in clf_results["cost_threshold_analysis"].items() if k != "sweep"
+    }
+
+    # [1차]: 데이터셋 통계·회귀 지표·분류 비교표·최적 RF 정보·상위 6개 특징 중요도·분산 실증·비용 임계값을 JSON으로 조립합니다.
     # [2차]: 전체 실험의 핵심 숫자를 한 장의 종합 요약 보고서(JSON)로 포장합니다.
     summary_payload: Dict[str, object] = {
         "dataset": {
@@ -140,6 +151,8 @@ def run_full_pipeline(
         "best_rf_cv_f1": clf_results["best_rf_cv_f1"],
         "grid_total_combinations": clf_results["grid_total_combinations"],
         "top_feature_importance": clf_results["feature_importance"].head(6).to_dict(orient="records"),
+        "ensemble_bias_variance_study": clf_results["bias_variance_study"],
+        "cost_based_threshold_analysis": cost_summary,
         "generated_plots": generated_plots,
     }
 

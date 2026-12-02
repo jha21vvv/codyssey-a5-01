@@ -10,9 +10,10 @@ import numpy as np
 # [1차]: 피처 중요도 정렬 DataFrame 생성을 위해 pandas를 불러옵니다.
 # [2차]: 어떤 변수가 가장 중요한지 순위표를 만들기 위한 표 도구입니다.
 import pandas as pd
-# [1차]: 앙상블 분류 모델 RandomForestClassifier를 불러옵니다.
-# [2차]: 결정나무 100그루가 다수결 투표로 연체 여부를 판정하는 집단지성 모델입니다.
+# [1차]: 앙상블 분류 모델 RandomForestClassifier와 단일 트리 대조군 DecisionTreeClassifier를 불러옵니다.
+# [2차]: 결정나무 100그루(숲)와 혼자 판단하는 나무 1그루의 편향/분산 차이를 직접 비교하기 위해 불러옵니다.
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.tree import DecisionTreeClassifier
 # [1차]: 선형 이진 분류 모델 LogisticRegression을 불러옵니다.
 # [2차]: 고객 점수에 S자 곡선(시그모이드)을 씌워 연체 확률(0~1)을 뽑아내는 기본 분류기입니다.
 from sklearn.linear_model import LogisticRegression
@@ -26,9 +27,9 @@ from sklearn.metrics import (
     recall_score,
     roc_auc_score,
 )
-# [1차]: 하이퍼파라미터 격자 탐색(GridSearchCV)과 불균형 비율 보존 교차검증(StratifiedKFold)을 불러옵니다.
-# [2차]: 36가지 설정 조합 중 최강 설정을 5번의 공정한 모의고사로 자동 찾아 주는 코치입니다.
-from sklearn.model_selection import GridSearchCV, StratifiedKFold
+# [1차]: 하이퍼파라미터 격자 탐색(GridSearchCV), 교차검증(cross_validate), 계층 분할(StratifiedKFold)을 불러옵니다.
+# [2차]: 36가지 설정 탐색과 5-Fold 분산 측정을 공정하게 수행해 주는 코치 도구들입니다.
+from sklearn.model_selection import GridSearchCV, StratifiedKFold, cross_validate
 # [1차]: 전처리와 분류기를 하나로 묶어 CV 내부 누수를 차단하는 Pipeline을 불러옵니다.
 # [2차]: 전처리 라인과 분류 모델을 밀봉 결합하는 도구입니다.
 from sklearn.pipeline import Pipeline
@@ -215,8 +216,26 @@ def train_and_evaluate_classification(
     for values in grid.values():
         total_combinations *= len(values)
 
-    # [1차]: 3개 분류 모델 지표, 파이프라인, 최적 파라미터, CV F1, 조합 수, 중요도 표를 반환합니다.
-    # [2차]: 분류 실험의 모든 성적표와 특징 중요도 순위표를 한 상자에 담아 돌려줍니다.
+    # [1차]: 단일 결정나무 vs 앙상블(RandomForest)의 5-Fold CV 분산·과적합 격차를 실증 비교합니다.
+    # [2차]: 나무 1그루 혼자 판단할 때와 100그루 숲이 투표할 때 성적 흔들림(분산)이 얼마나 줄어드는지 측정합니다.
+    bias_variance_study = evaluate_ensemble_variance_reduction(
+        X_train=X_train,
+        y_train=y_train,
+        best_rf_params=dict(grid_search.best_params_),
+        cv_folds=cv_folds,
+    )
+
+    # [1차]: 시중은행 비용 행렬(미탐 FN=500만 원, 오탐 FP=50만 원) 기준으로 최적 분류 임계값을 탐색합니다.
+    # [2차]: 연체자를 놓치는 손실(500만 원)이 정상 고객 거절 손실(50만 원)의 10배일 때 가장 돈을 덜 잃는 커트라인을 찾습니다.
+    cost_threshold_analysis = optimize_cost_based_threshold(
+        y_true=y_test,
+        y_prob=rf_prob,
+        cost_fn=500.0,
+        cost_fp=50.0,
+    )
+
+    # [1차]: 3개 분류 모델 지표, 파이프라인, 최적 파라미터, CV F1, 조합 수, 중요도 표, 분산 실증, 비용 임계값 결과를 반환합니다.
+    # [2차]: 분류 실험의 모든 성적표와 앙상블 분산 감소 실증, 비용 기반 임계값 분석 결과를 한 상자에 담아 돌려줍니다.
     return {
         "metrics": model_results,
         "pipelines": fitted_models,
@@ -224,4 +243,177 @@ def train_and_evaluate_classification(
         "best_rf_cv_f1": float(grid_search.best_score_),
         "grid_total_combinations": total_combinations,
         "feature_importance": importance_df,
+        "bias_variance_study": bias_variance_study,
+        "cost_threshold_analysis": cost_threshold_analysis,
+    }
+
+
+# [1차]: 단일 DecisionTree와 앙상블 RandomForest의 5-Fold CV F1/AUC 평균·표준편차 및 Train-Val 과적합 격차를 실증 비교합니다.
+# [2차]: 나무 1그루(높은 분산)와 100그루 숲(배깅 앙상블)을 같은 모의고사 5번에 출전시켜 성적 흔들림 감소를 숫자로 증명합니다.
+def evaluate_ensemble_variance_reduction(
+    X_train: pd.DataFrame,
+    y_train: pd.Series,
+    best_rf_params: Dict[str, object],
+    cv_folds: int = CV_FOLDS,
+) -> Dict[str, object]:
+    """단일 결정나무 대비 RandomForest 앙상블의 CV 분산 감소 및 일반화 개선을 실증한다."""
+    # [1차]: 동일한 5-Fold Stratified 분할기를 사용해 두 모델을 공정한 조건으로 비교합니다.
+    # [2차]: 두 선수가 완전히 똑같은 5개 모의고사 시험지로 실력을 겨루도록 분할기를 맞춥니다.
+    cv = StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=RANDOM_STATE)
+
+    # [1차]: 단일 결정나무(DecisionTreeClassifier) 파이프라인을 구성합니다.
+    # [2차]: 혼자서 끝까지 가지를 뻗는 나무 1그루 대조군 선수를 세팅합니다.
+    single_tree_pipe = Pipeline(
+        steps=[
+            ("preprocessor", build_preprocessor()),
+            (
+                "model",
+                DecisionTreeClassifier(
+                    class_weight="balanced",
+                    random_state=RANDOM_STATE,
+                ),
+            ),
+        ]
+    )
+
+    # [1차]: GridSearchCV에서 찾은 model__* 최적 하이퍼파라미터를 추출해 RandomForest에 적용합니다.
+    # [2차]: 결승 우승 세팅을 그대로 입힌 100그루 숲(RandomForest) 선수를 세팅합니다.
+    rf_kwargs = {
+        k.replace("model__", ""): v
+        for k, v in best_rf_params.items()
+        if k.startswith("model__")
+    }
+    rf_pipe = Pipeline(
+        steps=[
+            ("preprocessor", build_preprocessor()),
+            (
+                "model",
+                RandomForestClassifier(
+                    class_weight="balanced",
+                    random_state=RANDOM_STATE,
+                    n_jobs=1,
+                    **rf_kwargs,
+                ),
+            ),
+        ]
+    )
+
+    # [1차]: return_train_score=True로 Train과 Validation의 F1 및 ROC-AUC를 동시 측정합니다.
+    # [2차]: 연습문제(Train) 점수와 모의고사(Val) 점수를 함께 재어 암기(과적합) 정도와 흔들림(표준편차)을 확인합니다.
+    dt_cv = cross_validate(
+        single_tree_pipe,
+        X_train,
+        y_train,
+        cv=cv,
+        scoring={"f1": "f1", "roc_auc": "roc_auc"},
+        return_train_score=True,
+        n_jobs=1,
+    )
+    rf_cv = cross_validate(
+        rf_pipe,
+        X_train,
+        y_train,
+        cv=cv,
+        scoring={"f1": "f1", "roc_auc": "roc_auc"},
+        return_train_score=True,
+        n_jobs=1,
+    )
+
+    # [1차]: 각 모델의 CV 평균, 표준편차(Std), Train-Val F1 격차(과적합 지표)를 산출합니다.
+    # [2차]: 평균 성적, 5번 시험의 흔들림 폭(Std), 연습과 실전의 괴리(Gap)를 깔끔히 정리합니다.
+    dt_f1_std = float(np.std(dt_cv["test_f1"]))
+    rf_f1_std = float(np.std(rf_cv["test_f1"]))
+    dt_auc_std = float(np.std(dt_cv["test_roc_auc"]))
+    rf_auc_std = float(np.std(rf_cv["test_roc_auc"]))
+    dt_gap = float(np.mean(dt_cv["train_f1"]) - np.mean(dt_cv["test_f1"]))
+    rf_gap = float(np.mean(rf_cv["train_f1"]) - np.mean(rf_cv["test_f1"]))
+
+    return {
+        "single_tree": {
+            "train_f1_mean": round(float(np.mean(dt_cv["train_f1"])), 4),
+            "cv_f1_mean": round(float(np.mean(dt_cv["test_f1"])), 4),
+            "cv_f1_std": round(dt_f1_std, 4),
+            "cv_auc_mean": round(float(np.mean(dt_cv["test_roc_auc"])), 4),
+            "cv_auc_std": round(dt_auc_std, 4),
+            "train_val_f1_gap": round(dt_gap, 4),
+        },
+        "random_forest": {
+            "train_f1_mean": round(float(np.mean(rf_cv["train_f1"])), 4),
+            "cv_f1_mean": round(float(np.mean(rf_cv["test_f1"])), 4),
+            "cv_f1_std": round(rf_f1_std, 4),
+            "cv_auc_mean": round(float(np.mean(rf_cv["test_roc_auc"])), 4),
+            "cv_auc_std": round(rf_auc_std, 4),
+            "train_val_f1_gap": round(rf_gap, 4),
+        },
+        "cv_f1_std_change_pct": round(((rf_f1_std - dt_f1_std) / dt_f1_std) * 100.0, 1)
+        if dt_f1_std > 0
+        else 0.0,
+        "cv_auc_std_change_pct": round(((rf_auc_std - dt_auc_std) / dt_auc_std) * 100.0, 1)
+        if dt_auc_std > 0
+        else 0.0,
+        "overfitting_gap_reduction": round(dt_gap - rf_gap, 4),
+    }
+
+
+# [1차]: 비용 행렬(cost_fn, cost_fp) 기반으로 임계값 0.05~0.95를 탐색해 최소 예상 손실 임계값을 산출합니다.
+# [2차]: 커트라인을 5%부터 95%까지 1%씩 옮겨 보며 은행의 총 예상 손실 금액(만원)이 최소가 되는 황금 지점을 찾습니다.
+def optimize_cost_based_threshold(
+    y_true: pd.Series,
+    y_prob: np.ndarray,
+    cost_fn: float = 500.0,
+    cost_fp: float = 50.0,
+) -> Dict[str, object]:
+    """비즈니스 비용 행렬(FN 부도 손실 vs FP 기회 손실) 기반 최적 분류 임계값을 탐색한다."""
+    # [1차]: 0.05부터 0.95까지 0.01 간격으로 91개의 후보 임계값 배열을 생성합니다.
+    # [2차]: 커트라인 후보 91개를 촘촘하게 나열해 전수 시뮬레이션을 준비합니다.
+    thresholds = np.round(np.arange(0.05, 0.96, 0.01), 2)
+    sweep_records: List[Dict[str, float]] = []
+
+    # [1차]: 각 임계값에서 혼동 행렬(TN, FP, FN, TP)과 총 비즈니스 비용(FN*C_FN + FP*C_FP)을 계산합니다.
+    # [2차]: 커트라인마다 놓친 연체자 수(FN) x 500만 원 + 거절한 정상 고객 수(FP) x 50만 원을 합산합니다.
+    for t in thresholds:
+        y_pred_t = (y_prob >= t).astype(int)
+        tn, fp, fn, tp = confusion_matrix(y_true, y_pred_t, labels=[0, 1]).ravel()
+        total_cost = float(fn * cost_fn + fp * cost_fp)
+        sweep_records.append(
+            {
+                "threshold": float(t),
+                "tn": int(tn),
+                "fp": int(fp),
+                "fn": int(fn),
+                "tp": int(tp),
+                "precision": round(float(precision_score(y_true, y_pred_t, zero_division=0)), 4),
+                "recall": round(float(recall_score(y_true, y_pred_t, zero_division=0)), 4),
+                "f1_score": round(float(f1_score(y_true, y_pred_t, zero_division=0)), 4),
+                "total_cost": round(total_cost, 1),
+            }
+        )
+
+    # [1차]: 총 예상 손실(total_cost)이 가장 작은 최적 임계값 레코드와 기본 임계값(0.50) 레코드를 추출합니다.
+    # [2차]: 은행 손실이 가장 적었던 '황금 커트라인'과 기본 50% 커트라인의 성적을 나란히 꺼냅니다.
+    best_record = min(sweep_records, key=lambda r: r["total_cost"])
+    default_record = next(r for r in sweep_records if abs(r["threshold"] - 0.50) < 1e-6)
+
+    # [1차]: 베이즈 결정 이론상 이론적 최적 임계값 t* = C_FP / (C_FP + C_FN)과 비용 절감액을 계산합니다.
+    # [2차]: 수학 공식으로 구한 이론 커트라인과, 실제 커트라인 조정으로 아낀 돈(만원 및 %)을 계산합니다.
+    theoretical_threshold = round(cost_fp / (cost_fp + cost_fn), 4)
+    cost_savings = round(default_record["total_cost"] - best_record["total_cost"], 1)
+    cost_savings_pct = (
+        round((cost_savings / default_record["total_cost"]) * 100.0, 2)
+        if default_record["total_cost"] > 0
+        else 0.0
+    )
+
+    return {
+        "cost_matrix": {
+            "cost_fn_unit_krw_10k": cost_fn,
+            "cost_fp_unit_krw_10k": cost_fp,
+            "cost_ratio_fn_to_fp": round(cost_fn / cost_fp, 2),
+        },
+        "theoretical_bayes_threshold": theoretical_threshold,
+        "default_threshold_0_50": default_record,
+        "optimal_cost_threshold": best_record,
+        "cost_savings_krw_10k": cost_savings,
+        "cost_savings_pct": cost_savings_pct,
+        "sweep": sweep_records,
     }

@@ -258,3 +258,63 @@ def plot_feature_importance(
     fig.savefig(save_path, bbox_inches="tight")
     plt.close(fig)
     return save_path
+
+
+# [1차]: 임계값(0.05~0.95)에 따른 총 비즈니스 손실 곡선과 Precision/Recall 변화를 2패널 그래프로 저장합니다.
+# [2차]: 커트라인을 옮길 때마다 은행의 예상 손실 금액과 탐지율이 어떻게 바뀌는지 한눈에 보는 비용 최적화 그래프입니다.
+def plot_cost_threshold_curve(
+    cost_analysis: Dict[str, object],
+    save_path: Path,
+) -> Path:
+    """비용 행렬 기반 임계값별 총 예상 손실 곡선과 Precision/Recall 트레이드오프를 저장한다."""
+    configure_korean_font()
+    save_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # [1차]: 스윕 레코드 리스트에서 X축(임계값)과 Y축(총비용·정밀도·재현율·F1) 배열을 추출합니다.
+    # [2차]: 91개 커트라인 시뮬레이션 표에서 그래프를 그릴 숫자 줄들을 꺼냅니다.
+    sweep = cost_analysis["sweep"]
+    thresholds = [r["threshold"] for r in sweep]
+    total_costs = [r["total_cost"] for r in sweep]
+    precisions = [r["precision"] for r in sweep]
+    recalls = [r["recall"] for r in sweep]
+    f1_scores = [r["f1_score"] for r in sweep]
+
+    opt = cost_analysis["optimal_cost_threshold"]
+    default = cost_analysis["default_threshold_0_50"]
+    cost_fn = cost_analysis["cost_matrix"]["cost_fn_unit_krw_10k"]
+    cost_fp = cost_analysis["cost_matrix"]["cost_fp_unit_krw_10k"]
+
+    # [1차]: 좌측(총 예상 손실 곡선)과 우측(Precision/Recall/F1 곡선) 2패널 도화지를 생성합니다.
+    # [2차]: 왼쪽엔 손실 금액 그래프, 오른쪽엔 정밀도·재현율 그래프를 나란히 배치합니다.
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5.4), dpi=150)
+
+    axes[0].plot(thresholds, total_costs, color="#1D3557", linewidth=2.4, label="총 예상 손실 (FN*500 + FP*50)")
+    axes[0].axvline(default["threshold"], color="#7F8C8D", linestyle="--", linewidth=1.6, label=f"기본 임계값 0.50 (손실 {default['total_cost']:,.0f}만 원)")
+    axes[0].axvline(opt["threshold"], color="#E63946", linestyle="-", linewidth=2.0, label=f"최적 임계값 {opt['threshold']:.2f} (손실 {opt['total_cost']:,.0f}만 원)")
+    axes[0].scatter([opt["threshold"]], [opt["total_cost"]], color="#E63946", s=70, zorder=5)
+    axes[0].set_title(
+        f"비용 기반 임계값 최적화 (FN={cost_fn:.0f}만 원 vs FP={cost_fp:.0f}만 원)",
+        fontsize=11.5,
+        fontweight="bold",
+    )
+    axes[0].set_xlabel("분류 임계값 (Threshold)", fontsize=10)
+    axes[0].set_ylabel("총 예상 손실 비용 (단위: 만 원)", fontsize=10)
+    axes[0].grid(True, linestyle=":", alpha=0.6)
+    axes[0].legend(fontsize=8.8, loc="upper left")
+
+    axes[1].plot(thresholds, precisions, color="#2A9D8F", linewidth=2.1, label="Precision (정밀도)")
+    axes[1].plot(thresholds, recalls, color="#E76F51", linewidth=2.1, label="Recall (재현율)")
+    axes[1].plot(thresholds, f1_scores, color="#264653", linewidth=2.1, linestyle="-.", label="F1-Score")
+    axes[1].axvline(opt["threshold"], color="#E63946", linestyle="--", linewidth=1.6, label=f"비용 최적 임계값 ({opt['threshold']:.2f})")
+    axes[1].set_title("임계값 변화에 따른 Precision / Recall / F1 트레이드오프", fontsize=11.5, fontweight="bold")
+    axes[1].set_xlabel("분류 임계값 (Threshold)", fontsize=10)
+    axes[1].set_ylabel("지표 값 (0 ~ 1)", fontsize=10)
+    axes[1].set_ylim(-0.02, 1.05)
+    axes[1].grid(True, linestyle=":", alpha=0.6)
+    axes[1].legend(fontsize=8.8, loc="best")
+
+    plt.suptitle("비즈니스 비용 행렬 기반 연체 분류 임계값 조정 분석 (RandomForest)", fontsize=13.5, fontweight="bold")
+    plt.tight_layout()
+    fig.savefig(save_path, bbox_inches="tight")
+    plt.close(fig)
+    return save_path

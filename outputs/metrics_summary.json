@@ -156,10 +156,64 @@
       "importance": 0.02716289893403844
     }
   ],
+  "ensemble_bias_variance_study": {
+    "single_tree": {
+      "train_f1_mean": 1.0,
+      "cv_f1_mean": 0.5458,
+      "cv_f1_std": 0.0306,
+      "cv_auc_mean": 0.7411,
+      "cv_auc_std": 0.0192,
+      "train_val_f1_gap": 0.4542
+    },
+    "random_forest": {
+      "train_f1_mean": 0.8308,
+      "cv_f1_mean": 0.6716,
+      "cv_f1_std": 0.0236,
+      "cv_auc_mean": 0.9463,
+      "cv_auc_std": 0.0073,
+      "train_val_f1_gap": 0.1592
+    },
+    "cv_f1_std_change_pct": -22.9,
+    "cv_auc_std_change_pct": -62.0,
+    "overfitting_gap_reduction": 0.295
+  },
+  "cost_based_threshold_analysis": {
+    "cost_matrix": {
+      "cost_fn_unit_krw_10k": 500.0,
+      "cost_fp_unit_krw_10k": 50.0,
+      "cost_ratio_fn_to_fp": 10.0
+    },
+    "theoretical_bayes_threshold": 0.0909,
+    "default_threshold_0_50": {
+      "threshold": 0.5,
+      "tn": 1628,
+      "fp": 132,
+      "fn": 59,
+      "tp": 181,
+      "precision": 0.5783,
+      "recall": 0.7542,
+      "f1_score": 0.6546,
+      "total_cost": 36100.0
+    },
+    "optimal_cost_threshold": {
+      "threshold": 0.16,
+      "tn": 1386,
+      "fp": 374,
+      "fn": 12,
+      "tp": 228,
+      "precision": 0.3787,
+      "recall": 0.95,
+      "f1_score": 0.5416,
+      "total_cost": 24700.0
+    },
+    "cost_savings_krw_10k": 11400.0,
+    "cost_savings_pct": 31.58
+  },
   "generated_plots": [
     "C:\\Users\\안재현\\Documents\\24_code\\2609_codyssey\\codyssey-a5-01\\outputs\\regression_alpha_coefficients.png",
     "C:\\Users\\안재현\\Documents\\24_code\\2609_codyssey\\codyssey-a5-01\\outputs\\classification_confusion_matrix.png",
     "C:\\Users\\안재현\\Documents\\24_code\\2609_codyssey\\codyssey-a5-01\\outputs\\classification_roc_auc.png",
-    "C:\\Users\\안재현\\Documents\\24_code\\2609_codyssey\\codyssey-a5-01\\outputs\\feature_importance.png"
+    "C:\\Users\\안재현\\Documents\\24_code\\2609_codyssey\\codyssey-a5-01\\outputs\\feature_importance.png",
+    "C:\\Users\\안재현\\Documents\\24_code\\2609_codyssey\\codyssey-a5-01\\outputs\\threshold_cost_curve.png"
   ]
 }

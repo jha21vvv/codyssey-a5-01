@@ -225,6 +225,20 @@ class TestModelsAndVisualization(unittest.TestCase):
         self.assertAlmostEqual(float(imp_df["importance"].sum()), 1.0, places=5)
         self.assertTrue(imp_df["importance"].is_monotonic_decreasing)
 
+        # 평가 항목 #13: 앙상블 편향/분산 실증 결과 구조 검증
+        bv = clf_res["bias_variance_study"]
+        self.assertIn("single_tree", bv)
+        self.assertIn("random_forest", bv)
+        self.assertIn("cv_f1_std", bv["random_forest"])
+
+        # 평가 항목 #16: 비용 기반 임계값 최적화 결과 검증
+        cost_res = clf_res["cost_threshold_analysis"]
+        self.assertLessEqual(
+            cost_res["optimal_cost_threshold"]["total_cost"],
+            cost_res["default_threshold_0_50"]["total_cost"],
+        )
+        self.assertAlmostEqual(cost_res["theoretical_bayes_threshold"], 50.0 / 550.0, places=4)
+
     def test_visualizations_save_png_files(self) -> None:
         ridge_df, lasso_df = compute_alpha_coefficient_paths(
             self.split.X_train, self.split.y_reg_train
