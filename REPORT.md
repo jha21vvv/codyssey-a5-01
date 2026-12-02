@@ -17,9 +17,24 @@
 - **환경 호환성 & 최소 의존성**: 과제 제약 사항은 필수 라이브러리(`pandas`, `numpy`, `scikit-learn`, `matplotlib`, `seaborn`) 중심 사용을 권장하며, 실제 실행 환경(Anaconda `scikit-learn==1.3.0`)에서 `imbalanced-learn` 호출 시 내부 `_MissingValues` 심볼 불일치 `ImportError`가 발생함을 확인.
 - **성능 및 누수 안전성**: `class_weight='balanced'`는 추가 합성 샘플을 생성하지 않으면서도 소수 클래스(연체 12.01%)의 오분류 손실에 약 `4.16x` vs 정상 `0.57x`(약 7.3배)의 가중치를 부여하여, `LogisticRegression`의 Recall을 `0.5708 → 0.8750`(+30.4%p)으로 대폭 끌어올렸으며, `RandomForestClassifier`에서도 최고 F1-Score(`0.6546`)를 달성.
 
-### 1.3 앙상블 및 GridSearchCV 복잡도 분석
+### 1.3 앙상블 및 GridSearchCV 복잡도 분석 + 편향·분산 감소 이론 및 실증
 - **탐색 공간 설계**: `n_estimators(2) × max_depth(3) × min_samples_split(3) × min_samples_leaf(2) = 36조합` (과제 가이드: 파라미터당 5개 이하, 총 100개 이하 준수).
-- **시간 복잡도**: $O(G \cdot K \cdot T \cdot N \log N)$ ($G=36$ 조합, $K=5$ 폴드, $T \le 100$ 트리, $N=6,400$ 학습 샘플). 단일 프로세스(`n_jobs=1`) 환경에서도 약 25~35초 내에 결정적(Deterministic)으로 수렴.
+- **시간 복잡도**: $O(G \cdot K \cdot T \cdot N \log N)$ ($G=36$ 조합, $K=5$ 폴드, $T \le 100$ 트리, $N=6,400$ 학습 샘플). 단일 프로세스(`n_jobs=1`) 환경에서도 결정적(Deterministic)으로 수렴.
+- **앙상블의 이론적 효과 (Bias–Variance Tradeoff)**:
+  - 예측 오차는 $\text{Expected Error} = \text{Bias}^2 + \text{Variance} + \text{Irreducible Noise}$로 분해됩니다.
+  - **배깅(Bagging) 기반 Random Forest**는 깊은 결정나무(저편향·고분산) $B$개를 부트스트랩 표본과 무작위 피처 서브샘플링으로 독립화(트리 간 상관 $\rho$ 감소)한 뒤 평균하여 분산을 $\rho\sigma^2 + \frac{1-\rho}{B}\sigma^2$로 압축합니다.
+  - **부스팅(Boosting, 예: XGBoost)**은 이전 트리의 잔차를 순차 학습하여 주로 **편향(Bias) 감소**에 특화됩니다.
+- **5-Fold Stratified CV 분산 감소 실증 결과 (`evaluate_ensemble_variance_reduction`)**:
+  - 단일 `DecisionTreeClassifier`: Train F1 `1.0000`, CV F1 `0.5458 ± 0.0306`, CV AUC `0.7411 ± 0.0192`, Train–Val 격차 `0.4542`
+  - 앙상블 `RandomForestClassifier` (100 trees): Train F1 `0.8308`, CV F1 `0.6716 ± 0.0236` (**Std -22.9%**), CV AUC `0.9463 ± 0.0073` (**Std -62.0%**), Train–Val 격차 `0.1592` (**격차 -0.2950 감소**)
+
+### 1.4 오탐(FP) vs 미탐(FN) 비즈니스 비용 행렬 및 비용 기반 임계값 최적화
+- **비즈니스 위해도 비대칭성**: 시중은행 신용대출에서 실제 연체 고객을 정상 승인하는 **미탐(FN)**은 대출 원금 손실($C_{\text{FN}}=500$만 원/건)을 초래하는 반면, 정상 고객을 거절하는 **오탐(FP)**은 이자 수익 기회 손실($C_{\text{FP}}=50$만 원/건)에 그쳐 **FN이 FP보다 10배 치명적**입니다.
+- **이론적·실증적 임계값 조정 절차 (`optimize_cost_based_threshold`)**:
+  1. 베이즈 이론 최적 기준: $t^* = \frac{C_{\text{FP}}}{C_{\text{FP}} + C_{\text{FN}}} = \frac{50}{550} = 0.0909$.
+  2. `class_weight='balanced'`로 확률 분포가 이동된 RandomForest에 대해 $t \in [0.05, 0.95]$ 실증 스윕 수행.
+  3. **실증 결과 (Test Set 2,000건)**: 기본 임계값 `t = 0.50`에서는 `FN=59, FP=132`, 총 예상 손실 `36,100만 원`이었으나, 비용 최적 임계값 **`t = 0.16`** 적용 시 `FN=12(-47건), FP=374`, `Recall=0.9500`, 총 예상 손실 **`24,700만 원`**으로 **`11,400만 원`(-31.58%) 손실 절감**을 달성했습니다.
+  4. **3구간 심사 정책 예시**: `p < 0.16` 자동 승인 / `0.16 ≤ p < 0.50` 보류(추가 증빙 심사) / `p ≥ 0.50` 자동 거절.
 
 ---
 
