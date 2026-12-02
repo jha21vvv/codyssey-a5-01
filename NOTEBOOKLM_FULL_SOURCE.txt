@@ -1,0 +1,1680 @@
+================================================================================
+PROJECT: codyssey-a5-01 (금융 신용 점수 회귀 & 연체 위험 분류 ML 파이프라인)
+INCLUDED PRODUCTION SOURCE FILES: 9 files
+NOTE: 테스트 코드 및 가이드 문서 제외, 2단 주석 포함 순수 프로덕션 소스 코드 통합본
+================================================================================
+
+################################################################################
+# FILE: data_gen.py
+################################################################################
+# [1차]: 표 형태 데이터를 다루는 pandas 라이브러리를 pd 별칭으로 불러옵니다.
+# [2차]: 엑셀 시트를 파이썬 안에서 자유자재로 다루기 위한 마법의 스프레드시트 도구를 꺼냅니다.
+import pandas as pd
+# [1차]: 수치 연산과 난수 생성을 담당하는 numpy 라이브러리를 np 별칭으로 불러옵니다.
+# [2차]: 수만 개의 숫자를 눈 깜짝할 사이에 계산해 주는 초고속 공학용 계산기를 준비합니다.
+import numpy as np
+# [1차]: 파이썬 표준 난수 모듈 random을 불러옵니다(원본 제공 코드 호환 유지).
+# [2차]: 기본 주사위 굴리기 도구도 함께 챙겨 둡니다.
+import random
+
+# 1. 데이터 생성 설정
+# [1차]: 생성할 가상 고객 데이터의 전체 행(샘플) 개수를 10,000으로 상수 선언합니다.
+# [2차]: 모의 은행 지점에 가입할 가상 고객 10,000명의 인원수를 미리 정해 둡니다.
+N_SAMPLES = 10000  # 샘플 개수
+# [1차]: 난수 생성기의 초기 시드(Seed) 값을 42로 고정하여 실행마다 동일한 결과를 보장합니다.
+# [2차]: 주사위를 굴려도 매번 똑같은 숫자가 나오도록 마법의 번호표 42번으로 고정합니다.
+RANDOM_STATE = 42
+# [1차]: numpy 전역 난수 생성기에 시드 42를 설정합니다.
+# [2차]: 계산기 속 주사위 기계에 42번 열쇠를 꽂아 누구나 같은 데이터를 재현하게 합니다.
+np.random.seed(RANDOM_STATE)
+
+# 2. Feature 생성 (가상의 고객 정보)
+# [1차]: 6개 피처 이름을 키(Key), numpy 난수 배열을 값(Value)으로 갖는 딕셔너리를 구성합니다.
+# [2차]: 고객 1만 명의 신상 명세서 항목 6칸(나이·소득·소비·부채·카드·연체)을 한꺼번에 채웁니다.
+data = {
+    # [1차]: 20 이상 70 미만 정수를 균등 분포로 N_SAMPLES개 생성합니다.
+    # [2차]: 20세부터 69세까지 고객 나이를 골고루 무작위로 뽑습니다.
+    'age': np.random.randint(20, 70, N_SAMPLES),  # 나이
+    # [1차]: 평균 5000, 표준편차 2000의 정규분포 난수를 생성하고 소수점 첫째 자리에서 반올림합니다.
+    # [2차]: 연봉 5천만 원을 중심으로 종 모양처럼 자연스럽게 퍼진 고객 연소득을 만듭니다.
+    'annual_income': np.random.normal(5000, 2000, N_SAMPLES).round(0), # 연 소득 (단위: 만원)
+    # [1차]: 1 이상 100 미만 정수 소비 점수를 무작위로 생성합니다.
+    # [2차]: 각 고객의 평소 소비 성향을 1점~99점 사이 점수로 매깁니다.
+    'spending_score': np.random.randint(1, 100, N_SAMPLES), # 소비 점수
+    # [1차]: 0과 1 사이의 균등분포 실수를 생성하고 소수점 둘째 자리까지 반올림합니다.
+    # [2차]: 연봉 대비 빚이 몇 퍼센트인지(0.00~1.00) 무작위로 배정합니다.
+    'debt_ratio': np.random.uniform(0, 1, N_SAMPLES).round(2), # 소득 대비 부채 비율
+    # [1차]: 1 이상 10 미만 정수로 보유 신용카드 수를 생성합니다.
+    # [2차]: 지갑 속에 들어 있는 신용카드 개수를 1장~9장 사이로 정합니다.
+    'credit_card_count': np.random.randint(1, 10, N_SAMPLES), # 보유 신용카드 수
+    # [1차]: 평균 발생률 lambda=0.5인 포아송(Poisson) 분포로 최근 6개월 연체 횟수를 생성합니다.
+    # [2차]: 대부분은 연체 0회이고 가끔 1~3회 연체자가 나타나는 현실 은행 패턴을 흉내 냅니다.
+    'overdue_count_6m': np.random.poisson(0.5, N_SAMPLES) # 최근 6개월 연체 횟수 (Poisson 분포)
+}
+
+# [1차]: 딕셔너리 데이터를 2차원 표 구조인 pandas DataFrame으로 변환합니다.
+# [2차]: 흩어진 6개 항목 묶음을 깔끔한 엑셀 표 한 장으로 조립합니다.
+df = pd.DataFrame(data)
+
+# 소득이 음수인 경우 0으로 처리 (노이즈 수정)
+# [1차]: apply와 lambda를 사용해 annual_income의 모든 원소가 최소 1500 이상이 되도록 하한을 보정합니다.
+# [2차]: 정규분포 끝자락에서 나온 비현실적인 마이너스 연봉을 최저 생계선(1,500만 원)으로 끌어올립니다.
+df['annual_income'] = df['annual_income'].apply(lambda x: max(x, 1500))
+
+# 3. Target 1 생성: 신용 점수 (Credit Score) - 회귀 문제용
+# 규칙: 소득이 높고 연체가 적을수록 점수가 높음 + 랜덤 노이즈
+# [1차]: 기본점 300에 소득 비례 가산, 연체·부채 감산, 표준편차 30의 가우시안 노이즈를 더해 credit_score를 계산합니다.
+# [2차]: 기본 300점에서 돈을 많이 벌면 가산점, 연체와 빚이 많으면 감점을 주고 현실의 불확실성(잡음 ±30점)을 섞습니다.
+df['credit_score'] = (
+    300
+    + (df['annual_income'] / 100) * 3
+    - (df['overdue_count_6m'] * 50)
+    - (df['debt_ratio'] * 100)
+    + np.random.normal(0, 30, N_SAMPLES) # 노이즈 추가
+)
+
+# 신용점수 범위 제한 (0 ~ 1000점)
+# [1차]: clip(0, 1000)으로 값을 0~1000 구간에 가두고 round(0)으로 정수 단위 반올림합니다.
+# [2차]: 신용 점수가 0점 밑으로 떨어지거나 1,000점을 넘지 않도록 울타리를 쳐 깔끔한 점수로 다듬습니다.
+df['credit_score'] = df['credit_score'].clip(0, 1000).round(0)
+
+# 4. Target 2 생성: 연체 여부 (Overdue) - 분류 문제용
+# 규칙: 신용점수가 낮고 부채 비율이 높으면 연체 확률 증가 (불균형 데이터 생성)
+# 기본 연체율을 낮게 설정하여 '데이터 불균형' 상황 연출
+# [1차]: quantile(0.15)로 전체 고객 중 신용 점수 하위 15% 경계값을 계산합니다.
+# [2차]: 전교생 1만 명 중 신용 점수 꼴찌에서 15% 안에 드는 위험 커트라인을 긋습니다.
+threshold = df['credit_score'].quantile(0.15) # 하위 15% 점수 기준
+# [1차]: np.where 조건식으로 하위 15%이면서 80% 확률(> 0.2)에 해당하는 고객을 1(연체), 나머지를 0(정상)으로 라벨링합니다.
+# [2차]: 커트라인 아래 고객 중 약 80%가 실제로 연체(1)가 되게 만들어 약 12%의 현실적인 불균형 데이터를 연출합니다.
+df['is_overdue'] = np.where(
+    (df['credit_score'] < threshold) & (np.random.rand(N_SAMPLES) > 0.2),
+    1, # 연체 (Positive)
+    0  # 정상 (Negative)
+)
+
+# 데이터 셔플
+# [1차]: sample(frac=1, random_state=RANDOM_STATE)로 전체 행을 무작위 섞고 reset_index(drop=True)로 인덱스를 재정렬합니다.
+# [2차]: 카드 덱을 골고루 섞은 뒤 맨 위부터 0번~9,999번 번호표를 새로 붙입니다.
+df = df.sample(frac=1, random_state=RANDOM_STATE).reset_index(drop=True)
+
+# 5. 파일 저장
+# [1차]: DataFrame을 인덱스 열 없이 'finance_data.csv' 파일로 디스크에 저장합니다.
+# [2차]: 완성된 가상 고객 1만 명 명부를 CSV 파일로 출력해 저장합니다.
+df.to_csv('finance_data.csv', index=False)
+
+# [1차]: 파일 생성 완료 메시지를 f-string으로 표준 출력합니다.
+# [2차]: 데이터 공장이 작업을 마쳤다고 화면에 완료 알림을 띄웁니다.
+print(f"데이터 생성 완료: finance_data.csv")
+# [1차]: len(df)로 전체 샘플 건수를 출력합니다.
+# [2차]: 총 몇 명의 고객 명단이 만들어졌는지 숫자로 확인시켜 줍니다.
+print(f"전체 샘플 수: {len(df)}")
+# [1차]: 이진 컬럼 is_overdue의 평균에 100을 곱해 소수 둘째 자리 백분율(연체율)을 출력합니다.
+# [2차]: 전체 중 연체 고객이 몇 퍼센트인지(약 12%) 불균형 비율을 한눈에 보여줍니다.
+print(f"연체(1) 비율: {df['is_overdue'].mean()*100:.2f}% (불균형 데이터 확인)")
+
+
+################################################################################
+# FILE: src/__init__.py
+################################################################################
+"""금융 신용 점수 예측(회귀) 및 연체 위험 예측(분류) ML 파이프라인 패키지."""
+
+
+################################################################################
+# FILE: src/config.py
+################################################################################
+"""프로젝트 전역 상수, 하이퍼파라미터 후보, 경로 및 Matplotlib 폰트 설정 모듈."""
+
+# [1차]: 운영체제에 독립적인 파일 경로 처리를 위해 pathlib.Path를 불러옵니다.
+# [2차]: 윈도우의 '\'와 맥의 '/' 경로 차이를 알아서 맞춰 주는 만능 주소록 도구입니다.
+from pathlib import Path
+# [1차]: 정적 타입 힌트(Dict, List)를 명시하기 위해 typing 모듈을 불러옵니다.
+# [2차]: 변수에 어떤 종류의 상자가 들어갈지 미리 이름표를 붙여 두는 도구입니다.
+from typing import Dict, List
+
+# [1차]: 차트 렌더링 백엔드와 전역 스타일 설정을 위해 matplotlib을 불러옵니다.
+# [2차]: 파이썬의 도화지와 붓을 관리하는 핵심 그림 라이브러리입니다.
+import matplotlib
+# [1차]: 시스템에 설치된 폰트 목록을 조회하기 위해 font_manager를 fm으로 불러옵니다.
+# [2차]: 내 컴퓨터에 어떤 한글 글꼴이 깔려 있는지 찾아보는 글꼴 탐지기입니다.
+import matplotlib.font_manager as fm
+
+
+# [1차]: 현재 파일(__file__)의 상위-상위 디렉터리(저장소 루트) 절대 경로를 계산합니다.
+# [2차]: 프로젝트의 본사 주소(루트 폴더)를 자동으로 찾아 기준점으로 삼습니다.
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+# [1차]: 기본 입력 데이터 파일(finance_data.csv)의 전체 경로를 조합합니다.
+# [2차]: 본사 폴더 바로 아래에 있는 고객 명단 파일의 기본 위치입니다.
+DEFAULT_DATA_PATH = PROJECT_ROOT / "finance_data.csv"
+# [1차]: 모델 실행 결과 차트와 요약 JSON이 저장될 outputs 폴더 경로입니다.
+# [2차]: 완성된 성적표와 그래프들을 모아 둘 결과물 보관함 주소입니다.
+DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "outputs"
+# [1차]: 아키텍처 및 학습 다이어그램 PNG가 저장될 diagrams 폴더 경로입니다.
+# [2차]: 설계도와 개념 그림들을 보관할 화랑 폴더 주소입니다.
+DEFAULT_DIAGRAM_DIR = PROJECT_ROOT / "diagrams"
+
+# [1차]: 모든 분할·모델·교차검증의 재현성을 보장하는 고정 난수 시드 상수입니다.
+# [2차]: 누가 언제 실행해도 똑같은 결과가 나오게 묶어 두는 마법의 고정 번호 42입니다.
+RANDOM_STATE: int = 42
+# [1차]: 전체 데이터 중 테스트 셋으로 떼어낼 비율(20%)을 정의합니다.
+# [2차]: 전체 문제집 중 20%는 끝까지 숨겨 둘 실전 시험지로 따로 빼놓습니다.
+TEST_SIZE: float = 0.2
+# [1차]: 교차 검증(Cross-Validation) 시 데이터를 나눌 폴드 수(5개)를 정의합니다.
+# [2차]: 공부용 문제집을 5등분해 번갈아 가며 5번 모의고사를 치르겠다는 규칙입니다.
+CV_FOLDS: int = 5
+
+# [1차]: 입력 데이터에서 모델 학습에 사용할 원시 6개 피처 컬럼 목록입니다.
+# [2차]: 고객을 평가할 때 들여다볼 6가지 심사 항목 이름표 목록입니다.
+RAW_FEATURE_COLS: List[str] = [
+    "age",
+    "annual_income",
+    "spending_score",
+    "debt_ratio",
+    "credit_card_count",
+    "overdue_count_6m",
+]
+
+# [1차]: 수치형 전처리 파이프라인(대치+스케일링)에 전달할 컬럼 리스트를 복사 생성합니다.
+# [2차]: 숫자로 계산해야 하는 6개 항목을 따로 명단에 적어 둡니다.
+NUMERIC_FEATURES: List[str] = list(RAW_FEATURE_COLS)
+# [1차]: 범주형 전처리 파이프라인(대치+원핫인코딩)에 전달할 파생 범주 컬럼 리스트입니다.
+# [2차]: 20대·30대처럼 글자 그룹으로 묶인 항목을 따로 분류해 둡니다.
+CATEGORICAL_FEATURES: List[str] = ["age_group"]
+
+# [1차]: 회귀 문제의 정답 타겟 컬럼명(신용 점수)을 상수로 정의합니다.
+# [2차]: 회귀 모델이 맞혀야 할 정답지 제목('신용 점수')입니다.
+TARGET_REG: str = "credit_score"
+# [1차]: 분류 문제의 정답 타겟 컬럼명(연체 여부)을 상수로 정의합니다.
+# [2차]: 분류 모델이 맞혀야 할 정답지 제목('연체 여부')입니다.
+TARGET_CLF: str = "is_overdue"
+
+# [1차]: CSV 로드 시 반드시 존재해야 하는 전체 8개 필수 컬럼 리스트를 결합합니다.
+# [2차]: 엑셀 파일에 빠진 열이 없는지 검사할 8칸 체크리스트입니다.
+REQUIRED_COLUMNS: List[str] = RAW_FEATURE_COLS + [TARGET_REG, TARGET_CLF]
+
+# [1차]: Ridge와 Lasso의 규제 강도(Alpha)별 계수 변화 실험에 쓸 5단계 후보 리스트입니다.
+# [2차]: 모델에게 채울 안전벨트(벌금) 강도를 아주 약함(0.01)부터 매우 강함(100)까지 5단계로 정합니다.
+ALPHA_GRID: List[float] = [0.01, 0.1, 1.0, 10.0, 100.0]
+
+# [1차]: RandomForest GridSearchCV 탐색용 하이퍼파라미터 격자(2x3x3x2=36조합 <= 100)입니다.
+# [2차]: 숲의 나무 수·깊이·가지치기 기준을 조합해 36가지 후보 중 최강 팀을 고르는 후보표입니다.
+RF_PARAM_GRID: Dict[str, List] = {
+    "model__n_estimators": [50, 100],
+    "model__max_depth": [6, 12, None],
+    "model__min_samples_split": [2, 5, 10],
+    "model__min_samples_leaf": [1, 3],
+}
+
+
+# [1차]: OS에 설치된 한글 폰트를 탐색해 Matplotlib rcParams에 적용하고 선택된 폰트명을 반환합니다.
+# [2차]: 그래프 속 한글이 네모(□□□)로 깨지지 않게 컴퓨터에서 가장 예쁜 한글 글꼴을 자동으로 고릅니다.
+def configure_korean_font() -> str:
+    """운영체제에 설치된 한글 폰트를 탐색해 Matplotlib 전역 설정에 적용한다."""
+    # [1차]: GUI 창을 띄우지 않고 이미지 파일로만 안전하게 렌더링하는 'Agg' 백엔드를 선택합니다.
+    # [2차]: 모니터 창을 팝업으로 띄우지 않고 뒤에서 조용히 사진 파일만 인화하도록 설정합니다.
+    matplotlib.use("Agg")
+    # [1차]: 시스템에 등록된 모든 TrueType 폰트 이름을 집합(set)으로 수집합니다.
+    # [2차]: 내 컴퓨터 글꼴 서랍에 들어 있는 폰트 이름들을 한눈에 찾을 수 있게 모읍니다.
+    available_fonts = {font.name for font in fm.fontManager.ttflist}
+    # [1차]: Windows/Linux/macOS 순으로 우선 사용할 한글 지원 폰트 후보 목록입니다.
+    # [2차]: 1순위 맑은 고딕, 2순위 나눔고딕 순서대로 선호 글꼴 순위표를 적습니다.
+    preferred_fonts = [
+        "Malgun Gothic",
+        "NanumGothic",
+        "NanumSquare",
+        "AppleGothic",
+        "DejaVu Sans",
+    ]
+    # [1차]: 후보 중 아무것도 없을 때 사용할 기본 안전 폰트를 지정합니다.
+    # [2차]: 한글 글꼴이 하나도 없더라도 프로그램이 멈추지 않게 기본 영문 글꼴을 예비로 둡니다.
+    selected_font = "DejaVu Sans"
+    # [1차]: 우선순위 목록을 순회하며 설치된 첫 번째 폰트를 찾으면 즉시 루프를 종료합니다.
+    # [2차]: 1순위부터 서랍을 열어 보고 발견하자마자 그 글꼴을 집어 듭니다.
+    for font_name in preferred_fonts:
+        if font_name in available_fonts:
+            selected_font = font_name
+            break
+
+    # [1차]: 선택된 폰트를 Matplotlib 기본 글꼴로 등록합니다.
+    # [2차]: 앞으로 그리는 모든 그래프의 기본 서체를 방금 고른 한글 글꼴로 통일합니다.
+    matplotlib.rcParams["font.family"] = selected_font
+    # [1차]: 한글 폰트에서 음수 기호(-)가 깨지는 현상을 막기 위해 ASCII 하이픈을 사용하도록 설정합니다.
+    # [2차]: 축에 마이너스(-50) 숫자가 네모로 깨지지 않게 일반 빼기 기호를 쓰도록 보호합니다.
+    matplotlib.rcParams["axes.unicode_minus"] = False
+    # [1차]: 수식/지수 표기 렌더링 시 글리프 누락을 방지하기 위해 dejavusans 수학 폰트셋을 지정합니다.
+    # [2차]: 10의 제곱 같은 수학 기호도 경고 없이 깔끔하게 그려지도록 전용 수학 서체를 연결합니다.
+    matplotlib.rcParams["mathtext.fontset"] = "dejavusans"
+    # [1차]: 최종 선택된 폰트 이름 문자열을 호출자에게 반환합니다.
+    # [2차]: 어떤 글꼴이 선택됐는지 알려 주며 작업을 마칩니다.
+    return selected_font
+
+
+################################################################################
+# FILE: src/data_pipeline.py
+################################################################################
+"""데이터 로드, 파생 범주 생성, 누수 방지 전처리 파이프라인 및 데이터 분할 모듈."""
+
+# [1차]: 데이터를 구조화된 불변/가변 컨테이너로 묶기 위해 dataclass 데코레이터를 불러옵니다.
+# [2차]: Train/Test 조각 6개를 한 번에 담는 깔끔한 도시락 칸막이 상자를 만들기 위한 도구입니다.
+from dataclasses import dataclass
+# [1차]: 파일 존재 여부와 경로 처리를 위해 pathlib.Path를 불러옵니다.
+# [2차]: 파일이 실제로 있는지 확인하고 안전하게 열어 주는 주소록 도구입니다.
+from pathlib import Path
+# [1차]: 함수 인자와 반환값의 타입 힌트를 지정하기 위해 typing 모듈을 불러옵니다.
+# [2차]: 함수 입출구에 어떤 자료가 오가는지 미리 안내판을 세워 두는 도구입니다.
+from typing import List, Tuple, Union
+
+# [1차]: 결측치(np.nan)와 무한대 구간 경계(-np.inf, np.inf) 처리를 위해 numpy를 불러옵니다.
+# [2차]: 빈칸 표시(NaN)와 아주 작은/큰 경계 숫자를 다루기 위한 수학 도구입니다.
+import numpy as np
+# [1차]: CSV 로딩과 DataFrame/Series 조작을 위해 pandas를 불러옵니다.
+# [2차]: 고객 1만 명 표를 읽고 자르고 정리하는 엑셀 마법사입니다.
+import pandas as pd
+# [1차]: Scikit-learn Pipeline 호환 커스텀 변환기를 만들기 위해 BaseEstimator, TransformerMixin을 불러옵니다.
+# [2차]: 우리가 직접 만든 연령대 변환기를 사이킷런 컨베이어 벨트에 딱 맞게 끼워 넣기 위한 규격 어댑터입니다.
+from sklearn.base import BaseEstimator, TransformerMixin
+# [1차]: 수치형과 범주형 컬럼에 서로 다른 전처리 파이프라인을 병렬 적용하기 위해 ColumnTransformer를 불러옵니다.
+# [2차]: 숫자 재료는 A라인, 글자 재료는 B라인으로 나누어 손질한 뒤 다시 합쳐 주는 분기 컨베이어입니다.
+from sklearn.compose import ColumnTransformer
+# [1차]: 결측치(NaN)를 중앙값 또는 최빈값으로 자동 대치하기 위해 SimpleImputer를 불러옵니다.
+# [2차]: 빈칸이 발견되면 대표값(중앙값/최빈값)으로 자연스럽게 메꿔 주는 빈칸 수리공입니다.
+from sklearn.impute import SimpleImputer
+# [1차]: 데이터를 계층적(Stratified) 8:2로 분할하기 위해 train_test_split을 불러옵니다.
+# [2차]: 연체 비율을 똑같이 유지하면서 문제집(Train)과 시험지(Test)를 가르는 공정한 재단사입니다.
+from sklearn.model_selection import train_test_split
+# [1차]: 여러 전처리·모델 단계를 하나로 묶어 데이터 누수를 차단하기 위해 Pipeline을 불러옵니다.
+# [2차]: 모든 작업 단계를 하나의 밀봉된 자동화 조립 라인으로 묶는 핵심 도구입니다.
+from sklearn.pipeline import Pipeline
+# [1차]: 범주형 원핫 인코딩(OneHotEncoder)과 수치형 표준화(StandardScaler)를 불러옵니다.
+# [2차]: 글자 꼬리표는 0/1 스위치로 바꾸고, 숫자는 평균 0·표준편차 1로 단위를 통일하는 도구입니다.
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+
+# [1차]: 전역 상수 모듈(src.config)에서 컬럼명·분할 비율·시드 상수를 불러옵니다.
+# [2차]: 프로젝트 공통 기준표에서 컬럼 이름과 마법의 번호 42를 가져옵니다.
+from src.config import (
+    CATEGORICAL_FEATURES,
+    NUMERIC_FEATURES,
+    RANDOM_STATE,
+    RAW_FEATURE_COLS,
+    REQUIRED_COLUMNS,
+    TARGET_CLF,
+    TARGET_REG,
+    TEST_SIZE,
+)
+
+
+# [1차]: 회귀와 분류가 동일한 Train/Test 분할을 공유하도록 6개 필드를 묶은 데이터클래스입니다.
+# [2차]: 공부용 문제·정답과 시험용 문제·정답을 한 가방에 정리해 두는 6칸 서류 가방입니다.
+@dataclass
+class DatasetSplit:
+    """회귀와 분류가 동일한 Train/Test 분할을 공유하기 위한 데이터 컨테이너."""
+
+    X_train: pd.DataFrame
+    X_test: pd.DataFrame
+    y_reg_train: pd.Series
+    y_reg_test: pd.Series
+    y_clf_train: pd.Series
+    y_clf_test: pd.Series
+
+
+# [1차]: Pipeline 내부에서 age 컬럼을 연령대 범주(age_group)로 파생하는 무상태(Stateless) 변환기입니다.
+# [2차]: 원본 CSV는 건드리지 않고 컨베이어 벨트 위에서 나이만 보고 '20s~60s+' 꼬리표를 붙여 주는 라벨 기계입니다.
+class AgeGroupFeatureAdder(BaseEstimator, TransformerMixin):
+    """원본 CSV를 수정하지 않고 파이프라인 내부에서 age 기반 범주형 변수를 파생한다."""
+
+    # [1차]: 통계량을 학습할 필요가 없는 결정적 규칙이므로 self를 그대로 반환합니다.
+    # [2차]: 따로 외울 통계가 없는 고정 규칙이라 "준비 완료!" 하고 자기 자신을 돌려줍니다.
+    def fit(self, X: pd.DataFrame, y=None):
+        """상태를 학습하지 않는 결정적 변환기이므로 self를 그대로 반환한다."""
+        return self
+
+    # [1차]: 입력 DataFrame을 복사한 뒤 pd.cut으로 age를 5개 연령대 구간으로 나누어 age_group 컬럼을 추가합니다.
+    # [2차]: 원본 표가 상하지 않게 복사본을 뜬 뒤 나이를 20대~60대+ 5개 바구니에 나누어 담습니다.
+    def transform(self, X: pd.DataFrame) -> pd.DataFrame:
+        """입력 DataFrame의 복사본에 연령대(age_group) 범주형 컬럼을 추가한다."""
+        # [1차]: 원본 객체 변경(Side Effect)을 막기 위해 DataFrame의 얕은/깊은 복사본을 만듭니다.
+        # [2차]: 원본 서류에 낙서하지 않도록 복사본을 한 장 뽑습니다.
+        df = X.copy()
+        # [1차]: age 컬럼을 숫자로 변환하되 변환 불가 값은 NaN(errors='coerce')으로 안전 처리합니다.
+        # [2차]: 나이 칸에 이상한 문자가 섞여 있어도 멈추지 않고 빈칸(NaN)으로 부드럽게 넘깁니다.
+        age_series = pd.to_numeric(df["age"], errors="coerce")
+        # [1차]: 연령대 구간 경계(-무한~29, 30~39, 40~49, 50~59, 60~무한)를 정의합니다.
+        # [2차]: 20대·30대·40대·50대·60대 이상을 가르는 나이 칸막이를 세웁니다.
+        bins = [-np.inf, 29, 39, 49, 59, np.inf]
+        # [1차]: 각 구간에 부여할 문자열 라벨 5개를 정의합니다.
+        # [2차]: 각 칸막이 바구니에 붙일 연령대 이름표를 준비합니다.
+        labels = ["20s", "30s", "40s", "50s", "60s+"]
+        # [1차]: pd.cut으로 구간화한 뒤 object 타입으로 변환해 후속 SimpleImputer/OneHotEncoder 호환성을 확보합니다.
+        # [2차]: 나이를 바구니에 배정한 뒤 뒤이어 올 인코더가 읽기 쉬운 일반 텍스트 형식으로 바꿉니다.
+        df["age_group"] = pd.cut(age_series, bins=bins, labels=labels).astype(object)
+        # [1차]: 원래 나이가 결측치(NaN)였던 행은 age_group도 명시적으로 np.nan으로 유지합니다.
+        # [2차]: 나이가 비어 있던 고객은 억지로 추측하지 않고 빈칸 그대로 두어 뒤쪽 수리공(Imputer)에게 맡깁니다.
+        df.loc[age_series.isna(), "age_group"] = np.nan
+        # [1차]: age_group 컬럼이 추가된 새 DataFrame을 반환합니다.
+        # [2차]: 연령대 꼬리표가 붙은 복사본 표를 다음 공정으로 넘깁니다.
+        return df
+
+
+# [1차]: CSV 파일 경로를 검증하고 필수 8개 컬럼 존재 여부 및 비어 있지 않음을 확인한 뒤 DataFrame을 반환합니다.
+# [2차]: 고객 명단 파일이 진짜 있는지, 텅 비진 않았는지, 빠진 항목은 없는지 입구에서 꼼꼼히 검문합니다.
+def load_finance_data(csv_path: Union[str, Path]) -> pd.DataFrame:
+    """finance_data.csv를 로드하고 필수 컬럼 및 비어 있지 않음을 검증한다."""
+    # [1차]: 문자열 또는 Path 입력을 일관된 Path 객체로 변환합니다.
+    # [2차]: 글자로 들어온 파일 주소를 전용 경로 객체로 바꿉니다.
+    path = Path(csv_path)
+    # [1차]: 파일이 존재하지 않으면 명확한 안내 메시지와 함께 FileNotFoundError를 발생시킵니다.
+    # [2차]: 창고에 파일이 없으면 "먼저 data_gen.py를 실행하세요"라고 친절하게 알려 줍니다.
+    if not path.exists():
+        raise FileNotFoundError(
+            f"데이터 파일을 찾을 수 없습니다: {path}. 먼저 'python data_gen.py'를 실행하세요."
+        )
+
+    # [1차]: pandas.read_csv로 CSV 파일을 메모리 DataFrame으로 읽어 들입니다.
+    # [2차]: 엑셀 명단을 펼쳐 작업대 위에 올려놓습니다.
+    df = pd.read_csv(path)
+    # [1차]: 행이 0개인 빈 DataFrame이면 ValueError를 발생시켜 비정상 학습을 사전 차단합니다.
+    # [2차]: 고객이 한 명도 없는 빈 파일이면 즉시 경고를 울리고 작업을 멈춥니다.
+    if df.empty:
+        raise ValueError("로드된 데이터프레임이 비어 있습니다.")
+
+    # [1차]: REQUIRED_COLUMNS 중 DataFrame에 누락된 컬럼 목록을 리스트 컴프리헨션으로 찾습니다.
+    # [2차]: 8개 필수 항목 중 빠진 열이 있는지 체크리스트와 대조합니다.
+    missing_cols = [col for col in REQUIRED_COLUMNS if col not in df.columns]
+    # [1차]: 누락 컬럼이 하나라도 있으면 누락 목록을 담아 ValueError를 발생시킵니다.
+    # [2차]: 빠진 항목이 있으면 어떤 열이 없는지 정확히 알려 주고 멈춥니다.
+    if missing_cols:
+        raise ValueError(f"필수 컬럼이 누락되었습니다: {missing_cols}")
+
+    # [1차]: 검증을 통과한 DataFrame을 반환합니다.
+    # [2차]: 검문을 통과한 깨끗한 고객 명단을 넘겨줍니다.
+    return df
+
+
+# [1차]: 연체 여부(is_overdue) 비율을 보존하는 Stratified 8:2 분할을 수행해 DatasetSplit을 반환합니다.
+# [2차]: 전체 1만 명을 공부용 8천 명과 시험용 2천 명으로 나누되, 두 쪽 다 연체율 12%가 똑같게 배분합니다.
+def split_dataset(
+    df: pd.DataFrame,
+    test_size: float = TEST_SIZE,
+    random_state: int = RANDOM_STATE,
+) -> DatasetSplit:
+    """연체 여부(is_overdue) 기준 계층적(Stratified) 8:2 분할을 수행한다."""
+    # [1차]: test_size가 (0, 1) 개구간을 벗어나면 ValueError로 잘못된 설정을 방어합니다.
+    # [2차]: 시험지 비율이 0% 이하이거나 100% 이상인 말이 안 되는 입력을 막습니다.
+    if not (0.0 < test_size < 1.0):
+        raise ValueError(f"test_size는 0과 1 사이여야 합니다. 입력값: {test_size}")
+
+    # [1차]: 입력 피처 6개(X), 회귀 정답(y_reg), 정수형 분류 정답(y_clf)을 분리 복사합니다.
+    # [2차]: 문제지(X)와 회귀 정답지(신용점수), 분류 정답지(연체여부)를 깔끔하게 갈라놓습니다.
+    X = df[RAW_FEATURE_COLS].copy()
+    y_reg = df[TARGET_REG].copy()
+    y_clf = df[TARGET_CLF].astype(int).copy()
+
+    # [1차]: 각 클래스가 최소 2건 이상일 때만 stratify=y_clf를 활성화하여 극소형 테스트 데이터 오류를 방지합니다.
+    # [2차]: 정상/연체 그룹이 모두 최소 2명 이상일 때만 비율 맞춤 분할을 켜서 안전하게 처리합니다.
+    stratify_target = y_clf if y_clf.nunique() >= 2 and y_clf.value_counts().min() >= 2 else None
+
+    # [1차]: train_test_split으로 X, y_reg, y_clf를 동일한 인덱스로 동시 분할합니다.
+    # [2차]: 문제지와 두 정답지가 어긋나지 않도록 같은 번호표로 한 번에 8:2 절단합니다.
+    (
+        X_train,
+        X_test,
+        y_reg_train,
+        y_reg_test,
+        y_clf_train,
+        y_clf_test,
+    ) = train_test_split(
+        X,
+        y_reg,
+        y_clf,
+        test_size=test_size,
+        random_state=random_state,
+        stratify=stratify_target,
+    )
+
+    # [1차]: 분할된 모든 DataFrame/Series의 인덱스를 0부터 재정렬해 DatasetSplit에 담아 반환합니다.
+    # [2차]: 잘린 두 묶음에 각각 0번부터 새 번호표를 붙인 뒤 6칸 서류 가방에 담아 돌려줍니다.
+    return DatasetSplit(
+        X_train=X_train.reset_index(drop=True),
+        X_test=X_test.reset_index(drop=True),
+        y_reg_train=y_reg_train.reset_index(drop=True),
+        y_reg_test=y_reg_test.reset_index(drop=True),
+        y_clf_train=y_clf_train.reset_index(drop=True),
+        y_clf_test=y_clf_test.reset_index(drop=True),
+    )
+
+
+# [1차]: AgeGroupFeatureAdder + ColumnTransformer(수치형 대치/스케일링 + 범주형 대치/원핫) Pipeline을 생성합니다.
+# [2차]: 원시 고객 데이터가 들어가면 빈칸 메우기·단위 통일·글자 변환이 한 번에 끝나는 자동 전처리 공장을 조립합니다.
+def build_preprocessor(
+    numeric_features: List[str] = None,
+    categorical_features: List[str] = None,
+) -> Pipeline:
+    """수치형(대치+스케일링)과 범주형(대치+원핫인코딩)을 통합한 전처리 Pipeline을 생성한다."""
+    # [1차]: 인자가 None이면 config의 기본 수치형/범주형 컬럼 리스트를 복사 사용합니다.
+    # [2차]: 별도 목록을 안 주면 기본 6개 숫자 열과 연령대 1개 범주 열을 사용합니다.
+    num_cols = list(numeric_features) if numeric_features is not None else list(NUMERIC_FEATURES)
+    cat_cols = (
+        list(categorical_features)
+        if categorical_features is not None
+        else list(CATEGORICAL_FEATURES)
+    )
+
+    # [1차]: 수치형 컬럼용 서브 파이프라인: 중앙값 대치 후 평균 0·표준편차 1 표준화를 순차 적용합니다.
+    # [2차]: 숫자 라인에서는 빈칸을 중앙값으로 채우고 연봉(5000)과 부채비율(0.5)의 체급을 똑같이 맞춥니다.
+    numeric_transformer = Pipeline(
+        steps=[
+            ("imputer", SimpleImputer(strategy="median")),
+            ("scaler", StandardScaler()),
+        ]
+    )
+
+    # [1차]: 범주형 컬럼용 서브 파이프라인: 최빈값 대치 후 미지 범주 무시(handle_unknown='ignore') 원핫 인코딩합니다.
+    # [2차]: 글자 라인에서는 빈칸을 가장 흔한 연령대로 채우고 '20s~60s+'를 0과 1 전구 스위치로 바꿉니다.
+    categorical_transformer = Pipeline(
+        steps=[
+            ("imputer", SimpleImputer(strategy="most_frequent")),
+            ("encoder", OneHotEncoder(handle_unknown="ignore", sparse_output=False)),
+        ]
+    )
+
+    # [1차]: 수치형과 범주형 파이프라인을 지정 컬럼에 병렬 적용하고 나머지 컬럼은 제외(drop)합니다.
+    # [2차]: 숫자 라인과 글자 라인을 동시에 돌린 뒤 결과표를 옆으로 나란히 이어 붙입니다.
+    column_transformer = ColumnTransformer(
+        transformers=[
+            ("num", numeric_transformer, num_cols),
+            ("cat", categorical_transformer, cat_cols),
+        ],
+        remainder="drop",
+    )
+
+    # [1차]: 연령대 파생 변환기 뒤에 ColumnTransformer를 연결해 단일 전처리 Pipeline으로 묶습니다.
+    # [2차]: 연령대 라벨 기계와 분기 컨베이어를 하나의 일체형 라인으로 결합합니다.
+    preprocessing_pipeline = Pipeline(
+        steps=[
+            ("age_group_adder", AgeGroupFeatureAdder()),
+            ("column_transformer", column_transformer),
+        ]
+    )
+    # [1차]: 미학습 상태의 전처리 Pipeline 객체를 반환합니다(반드시 Train Set에서만 fit).
+    # [2차]: 조립이 끝난 새 전처리 기계를 반환합니다(학습 시점에만 Train으로 세팅됩니다).
+    return preprocessing_pipeline
+
+
+# [1차]: 학습된 전처리 Pipeline의 ColumnTransformer에서 출력 피처명을 꺼내 접두어(num__/cat__)를 제거해 반환합니다.
+# [2차]: 전처리를 거쳐 새로 만들어진 열들의 이름표를 깔끔하게 정리해 계수·중요도 분석에 쓸 수 있게 합니다.
+def get_transformed_feature_names(fitted_preprocessor: Pipeline) -> List[str]:
+    """학습된 전처리 파이프라인으로부터 최종 출력 피처 이름 목록을 추출한다."""
+    # [1차]: named_steps 딕셔너리에서 학습된 ColumnTransformer 인스턴스를 가져옵니다.
+    # [2차]: 파이프라인 안에서 분기 컨베이어 부품을 꺼내 봅니다.
+    col_transformer = fitted_preprocessor.named_steps["column_transformer"]
+    # [1차]: get_feature_names_out()으로 변환 후 생성된 전체 컬럼명 배열을 조회합니다.
+    # [2차]: 컨베이어 출구로 나오는 모든 열의 원본 이름표를 읽어 옵니다.
+    raw_names = col_transformer.get_feature_names_out()
+    # [1차]: 가독성을 위해 'num__', 'cat__' 접두어를 제거한 깔끔한 피처명 리스트를 만듭니다.
+    # [2차]: 이름 앞의 공장 라인 꼬리표(num__, cat__)를 떼어 내 보기 좋게 다듬습니다.
+    cleaned_names: List[str] = []
+    for name in raw_names:
+        cleaned = name.replace("num__", "").replace("cat__", "")
+        cleaned_names.append(cleaned)
+    # [1차]: 정리된 출력 피처명 리스트를 반환합니다.
+    # [2차]: 깔끔해진 피처 이름표 목록을 돌려줍니다.
+    return cleaned_names
+
+
+################################################################################
+# FILE: src/baseline.py
+################################################################################
+"""최소 5개 이상의 명시적 if-else 규칙으로 구성된 신용 연체 예측 베이스라인 모듈."""
+
+# [1차]: 반환 타입과 리스트/튜플 타입 힌트를 위해 typing 모듈에서 자료형을 불러옵니다.
+# [2차]: 함수가 어떤 모양의 결과 상자를 돌려줄지 미리 적어 두기 위한 표기 도구입니다.
+from typing import Dict, List, Tuple
+
+# [1차]: 점수 배열 계산과 범위 제한(clip)을 위해 numpy를 불러옵니다.
+# [2차]: 여러 고객의 위험 점수를 한 번에 묶어 계산할 빠른 계산기입니다.
+import numpy as np
+# [1차]: 고객 데이터프레임(DataFrame)과 단일 행(Series)을 다루기 위해 pandas를 불러옵니다.
+# [2차]: 엑셀 표에서 고객 한 명씩 꺼내 심사하기 위한 표 도구입니다.
+import pandas as pd
+# [1차]: 분류 성능 지표(정확도·정밀도·재현율·F1·ROC-AUC·혼동행렬) 함수를 불러옵니다.
+# [2차]: 심사 규칙의 성적표를 채점해 주는 공식 채점기 세트입니다.
+from sklearn.metrics import (
+    accuracy_score,
+    confusion_matrix,
+    f1_score,
+    precision_score,
+    recall_score,
+    roc_auc_score,
+)
+
+
+# [1차]: 6개의 if-else 조건문 규칙으로 연체 위험을 판정하는 베이스라인 클래스를 정의합니다.
+# [2차]: 베테랑 은행원의 수기 대출 심사 체크리스트를 파이썬 클래스로 옮겨 놓은 설계도입니다.
+class RuleBasedCreditBaseline:
+    """시중은행 심사역의 경험적 if-else 규칙 6개를 조합한 규칙 기반 베이스라인 모델."""
+
+    # [1차]: 연체 판정 기준 점수(decision_threshold)와 최대 누적 점수(12점)를 초기화합니다.
+    # [2차]: "위험 점수가 2점 이상 쌓이면 연체 위험 고객으로 분류하자"는 커트라인을 설정합니다.
+    def __init__(self, decision_threshold: int = 2) -> None:
+        """연체(1)로 판정할 최소 누적 위험 점수 임계값을 설정한다."""
+        # [1차]: 인스턴스 속성으로 연체 판정 임계 점수를 저장합니다.
+        # [2차]: 합격과 불합격을 가르는 커트라인 점수를 기억해 둡니다.
+        self.decision_threshold = decision_threshold
+        # [1차]: 6개 규칙에서 획득 가능한 이론상 최대 위험 점수 합계(3+3+2+2+1+1=12)를 저장합니다.
+        # [2차]: 만점(12점)을 알아야 점수를 0~100% 확률처럼 환산할 수 있어 기준 만점을 적어 둡니다.
+        self.max_risk_points = 12
+
+    # [1차]: 고객 1명(pd.Series)의 6개 피처를 6개 if-else 규칙으로 검사해 (위험점수, 발동규칙 목록)을 반환합니다.
+    # [2차]: 고객 신청서 한 장을 책상 위에 올려두고 6가지 체크박스에 하나씩 도장을 찍어 벌점을 합산합니다.
+    def score_single_customer(self, row: pd.Series) -> Tuple[int, List[str]]:
+        """단일 고객 레코드에 대해 6개의 명시적 if-else 규칙을 평가하여 위험 점수를 산출한다."""
+        # [1차]: 누적 위험 점수를 0으로 초기화합니다.
+        # [2차]: 심사 시작 전 벌점 카운터를 0점으로 맞춥니다.
+        risk_points = 0
+        # [1차]: 해당 고객에게 걸린 규칙 이름을 기록할 빈 리스트를 생성합니다.
+        # [2차]: 왜 위험 판정을 받았는지 사유를 적어 둘 메모장을 준비합니다.
+        triggered_rules: List[str] = []
+
+        # [1차]: 고객 Series에서 6개 원시 피처 값을 실수(float)로 안전하게 추출합니다.
+        # [2차]: 신청서에서 연체 횟수·연봉·부채비율·소비점수·카드수·나이를 숫자로 읽어 옵니다.
+        overdue_count = float(row["overdue_count_6m"])
+        annual_income = float(row["annual_income"])
+        debt_ratio = float(row["debt_ratio"])
+        spending_score = float(row["spending_score"])
+        credit_card_count = float(row["credit_card_count"])
+        age = float(row["age"])
+
+        # 규칙 1: 최근 6개월 연체 이력 평가
+        # [1차]: 최근 6개월 연체가 3회 이상이면 +3점, 2회 이상이면 +2점, 미만이면 +0점을 부여합니다.
+        # [2차]: 최근 반년간 돈을 3번 이상 밀렸으면 경고 3점, 2번 밀렸으면 경고 2점을 매깁니다.
+        if overdue_count >= 3:
+            risk_points += 3
+            triggered_rules.append("R1_SEVERE_OVERDUE")
+        elif overdue_count >= 2:
+            risk_points += 2
+            triggered_rules.append("R1_REPEAT_OVERDUE")
+        else:
+            risk_points += 0
+
+        # 규칙 2: 저소득 + 고부채 복합 위험 평가
+        # [1차]: 연 소득 3,200만 원 미만이고 부채 비율이 0.65 이상이면 +3점을 부여합니다.
+        # [2차]: 버는 돈은 적은데 빚 비율이 65%를 넘으면 상환이 매우 빠듯하므로 경고 3점을 줍니다.
+        if annual_income < 3200 and debt_ratio >= 0.65:
+            risk_points += 3
+            triggered_rules.append("R2_LOW_INCOME_HIGH_DEBT")
+        else:
+            risk_points += 0
+
+        # 규칙 3: 극단적 부채 비율 + 연체 이력 결합 평가
+        # [1차]: 부채 비율 0.80 이상이면서 최근 연체가 1회 이상이면 +2점을 부여합니다.
+        # [2차]: 소득의 80% 이상이 빚인데 연체까지 한 번이라도 있었다면 위험 신호 2점을 더합니다.
+        if debt_ratio >= 0.80 and overdue_count >= 1:
+            risk_points += 2
+            triggered_rules.append("R3_EXTREME_DEBT_WITH_OVERDUE")
+        else:
+            risk_points += 0
+
+        # 규칙 4: 저소득 구간 + 단기 연체 이력 평가
+        # [1차]: 연 소득 2,600만 원 미만이면서 최근 연체가 1회 이상이면 +2점을 부여합니다.
+        # [2차]: 소득 여유가 적은 구간에서 최근 연체가 발생했다면 추가 경고 2점을 매깁니다.
+        if annual_income < 2600 and overdue_count >= 1:
+            risk_points += 2
+            triggered_rules.append("R4_LOW_INCOME_WITH_OVERDUE")
+        else:
+            risk_points += 0
+
+        # 규칙 5: 높은 부채 비율 대비 과소비 성향 평가
+        # [1차]: 부채 비율 0.65 이상이고 소비 점수가 70점 이상이면 +1점을 부여합니다.
+        # [2차]: 빚이 많은 상태에서 소비까지 활발하다면 주의 표시로 1점을 추가합니다.
+        if debt_ratio >= 0.65 and spending_score >= 70:
+            risk_points += 1
+            triggered_rules.append("R5_HIGH_DEBT_HIGH_SPENDING")
+        else:
+            risk_points += 0
+
+        # 규칙 6: 다중 신용카드 보유 + 높은 부채 또는 사회초년생 저소득 평가
+        # [1차]: 카드 7장 이상+부채 0.60 이상이거나, 26세 미만+연소득 2,200만 원 미만이면 +1점을 부여합니다.
+        # [2차]: 카드 돌려막기 위험이 있거나 초기 소득이 매우 낮은 사회초년생에게 주의 1점을 추가합니다.
+        if (credit_card_count >= 7 and debt_ratio >= 0.60) or (
+            age < 26 and annual_income < 2200
+        ):
+            risk_points += 1
+            triggered_rules.append("R6_CARD_OVERLOAD_OR_YOUNG_LOW_INCOME")
+        else:
+            risk_points += 0
+
+        # [1차]: 최종 누적 위험 점수와 발동된 규칙 목록 튜플을 반환합니다.
+        # [2차]: 채점이 끝난 총 벌점과 걸린 항목 메모장을 함께 돌려줍니다.
+        return risk_points, triggered_rules
+
+    # [1차]: 전체 고객 DataFrame의 위험 점수를 최대 점수(12)로 나누어 [0, 1] 확률 근사 배열을 반환합니다.
+    # [2차]: 벌점(0~12점)을 0%~100% 사이의 위험 확률처럼 환산해 ROC-AUC 비교가 가능하게 만듭니다.
+    def predict_proba(self, X: pd.DataFrame) -> np.ndarray:
+        """누적 위험 점수를 [0, 1] 범위의 연체 위험 확률 근사치로 정규화하여 반환한다."""
+        # [1차]: iterrows()로 각 고객의 위험 점수를 계산해 실수형 numpy 배열로 모읍니다.
+        # [2차]: 명단에 있는 모든 고객의 벌점을 한 줄씩 계산해 점수표 배열로 묶습니다.
+        scores = np.array(
+            [self.score_single_customer(row)[0] for _, row in X.iterrows()],
+            dtype=float,
+        )
+        # [1차]: 점수를 max_risk_points로 나눈 뒤 0.0~1.0 범위를 벗어나지 않게 clip합니다.
+        # [2차]: 12점 만점으로 나누어 0~1 사이 비율로 바꾼 뒤 안전 울타리를 칩니다.
+        probs = np.clip(scores / float(self.max_risk_points), 0.0, 1.0)
+        # [1차]: 계산된 연체 위험 확률 근사 배열을 반환합니다.
+        # [2차]: 고객별 위험 확률 목록을 돌려줍니다.
+        return probs
+
+    # [1차]: 각 고객의 위험 점수가 decision_threshold 이상이면 1, 미만이면 0 정수 배열로 예측합니다.
+    # [2차]: 벌점이 커트라인(2점) 이상이면 '연체(1)', 미만이면 '정상(0)' 도장을 찍습니다.
+    def predict(self, X: pd.DataFrame) -> np.ndarray:
+        """위험 점수가 decision_threshold 이상이면 1(연체), 미만이면 0(정상)을 반환한다."""
+        # [1차]: 모든 행의 위험 점수를 정수 배열로 산출합니다.
+        # [2차]: 고객 한 명씩 벌점을 매겨 정수 목록으로 정리합니다.
+        scores = np.array(
+            [self.score_single_customer(row)[0] for _, row in X.iterrows()],
+            dtype=int,
+        )
+        # [1차]: 불리언 비교 결과를 정수(0 또는 1) 배열로 형변환해 반환합니다.
+        # [2차]: 참(True)은 1(연체), 거짓(False)은 0(정상)으로 바꿔 최종 판정표를 반환합니다.
+        return (scores >= self.decision_threshold).astype(int)
+
+    # [1차]: 테스트 셋 정답(y_test)과 예측 결과를 비교해 5대 지표 및 혼동 행렬 딕셔너리를 반환합니다.
+    # [2차]: 베테랑 은행원 규칙표가 시험지 2,000명에서 몇 점을 맞았는지 종합 성적표를 만듭니다.
+    def evaluate(self, X_test: pd.DataFrame, y_test: pd.Series) -> Dict[str, object]:
+        """테스트 셋에 대해 Accuracy, Precision, Recall, F1-Score, ROC-AUC 및 혼동 행렬을 계산한다."""
+        # [1차]: 테스트 고객별 이진 예측값(0/1)을 생성합니다.
+        # [2차]: 시험지 고객들에게 정상/연체 도장을 찍습니다.
+        y_pred = self.predict(X_test)
+        # [1차]: 테스트 고객별 연속형 연체 위험 확률 근사치를 생성합니다.
+        # [2차]: ROC 곡선을 그리기 위해 고객별 위험 확률 점수도 함께 뽑습니다.
+        y_prob = self.predict_proba(X_test)
+
+        # [1차]: 주요 분류 지표와 혼동 행렬, 예측 배열을 딕셔너리로 구조화합니다.
+        # [2차]: 정확도·정밀도·재현율·F1·AUC 점수를 한 장의 성적표 상자에 담습니다.
+        metrics: Dict[str, object] = {
+            "model_name": "Rule-Based Baseline (6 Rules)",
+            "accuracy": float(accuracy_score(y_test, y_pred)),
+            "precision": float(precision_score(y_test, y_pred, zero_division=0)),
+            "recall": float(recall_score(y_test, y_pred, zero_division=0)),
+            "f1_score": float(f1_score(y_test, y_pred, zero_division=0)),
+            "roc_auc": float(roc_auc_score(y_test, y_prob)),
+            "confusion_matrix": confusion_matrix(y_test, y_pred).tolist(),
+            "y_pred": y_pred,
+            "y_prob": y_prob,
+        }
+        # [1차]: 완성된 평가 지표 딕셔너리를 반환합니다.
+        # [2차]: 완성된 베이스라인 성적표를 호출자에게 건네줍니다.
+        return metrics
+
+
+################################################################################
+# FILE: src/regression_models.py
+################################################################################
+"""신용 점수 예측(회귀) 모델 학습, Alpha별 규제 계수 추적 및 성능 평가 모듈."""
+
+# [1차]: 반환 구조의 타입 명확성을 위해 Dict, List, Tuple을 불러옵니다.
+# [2차]: 함수가 돌려주는 결과 꾸러미의 형태를 미리 표시해 두기 위한 도구입니다.
+from typing import Dict, List, Tuple
+
+# [1차]: 예측값 범위 보정(clip), 평균, 제곱근(sqrt) 계산을 위해 numpy를 불러옵니다.
+# [2차]: 오차 제곱근과 점수 울타리 처리를 빠르게 해 주는 계산기입니다.
+import numpy as np
+# [1차]: Alpha별 계수 변화 테이블을 DataFrame으로 구성하기 위해 pandas를 불러옵니다.
+# [2차]: 규제 강도별 계수 변화를 깔끔한 엑셀 표로 정리할 도구입니다.
+import pandas as pd
+# [1차]: 선형 회귀(LinearRegression), L2 규제(Ridge), L1 규제(Lasso) 모델을 불러옵니다.
+# [2차]: 기본 직선 예측기와 두 가지 과적합 방지 안전벨트(Ridge·Lasso) 모델을 꺼냅니다.
+from sklearn.linear_model import Lasso, LinearRegression, Ridge
+# [1차]: 회귀 3대 평가지표(MAE, MSE, R²) 계산 함수를 불러옵니다.
+# [2차]: 신용 점수 예측이 실제 점수와 얼마나 가까운지 채점하는 3가지 자(눈금)입니다.
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+# [1차]: 5-Fold 교차 검증을 위한 KFold와 다중 지표 cross_validate를 불러옵니다.
+# [2차]: 문제집을 5번 나누어 모의고사를 치르고 평균 점수를 매기는 시험 감독관입니다.
+from sklearn.model_selection import KFold, cross_validate
+# [1차]: 전처리와 회귀 모델을 단일 객체로 묶어 CV 내부 누수를 차단할 Pipeline을 불러옵니다.
+# [2차]: 전처리 컨베이어와 회귀 계산기를 한 몸으로 용접하는 도구입니다.
+from sklearn.pipeline import Pipeline
+
+# [1차]: config에서 ALPHA_GRID, CV_FOLDS, RANDOM_STATE, RAW_FEATURE_COLS를 불러옵니다.
+# [2차]: 공통 기준표에서 5단계 Alpha 목록과 고정 시드 42를 가져옵니다.
+from src.config import ALPHA_GRID, CV_FOLDS, RANDOM_STATE, RAW_FEATURE_COLS
+# [1차]: 전처리 파이프라인 생성기와 출력 피처명 추출 헬퍼를 불러옵니다.
+# [2차]: 전처리 공장과 이름표 추출기를 연결합니다.
+from src.data_pipeline import build_preprocessor, get_transformed_feature_names
+
+
+# [1차]: 예측값을 0~1000 구간으로 clip한 뒤 RMSE, MAE, R² 딕셔너리를 계산해 반환합니다.
+# [2차]: 모델이 낸 신용 점수가 0~1000점 밖으로 튀지 않게 울타리를 친 뒤 3가지 오차 성적을 매깁니다.
+def _evaluate_regression_predictions(
+    y_true: pd.Series,
+    y_pred_raw: np.ndarray,
+) -> Dict[str, float]:
+    """예측 신용 점수를 0~1000 범위로 보정한 뒤 RMSE, MAE, R²를 계산한다."""
+    # [1차]: 예측 신용 점수가 도메인 유효 범위 [0.0, 1000.0] 안에 머물도록 보정합니다.
+    # [2차]: 마이너스 점수나 1,000점 초과 점수가 나오지 않게 0~1000 울타리에 맞춥니다.
+    y_pred = np.clip(y_pred_raw, 0.0, 1000.0)
+    # [1차]: 평균제곱오차(MSE)에 제곱근을 씌워 원래 점수 단위와 같은 RMSE를 계산합니다.
+    # [2차]: 큰 오차에 더 큰 벌점을 주는 대표 오차 지표(평균 몇 점 틀렸는지)를 구합니다.
+    rmse = float(np.sqrt(mean_squared_error(y_true, y_pred)))
+    # [1차]: 실제값과 예측값 차이의 절댓값 평균인 MAE를 계산합니다.
+    # [2차]: 단순 평균으로 몇 점 정도 빗나갔는지 직관적인 오차를 계산합니다.
+    mae = float(mean_absolute_error(y_true, y_pred))
+    # [1차]: 모델이 실제 신용 점수 분산의 몇 %를 설명하는지 결정계수 R²를 계산합니다.
+    # [2차]: 1.0에 가까울수록 완벽한 설명력 성적표(R²)를 계산합니다.
+    r2 = float(r2_score(y_true, y_pred))
+    # [1차]: 3개 회귀 지표를 딕셔너리로 묶어 반환합니다.
+    # [2차]: RMSE·MAE·R² 세 가지 점수를 성적표 상자에 담아 돌려줍니다.
+    return {"rmse": rmse, "mae": mae, "r2": r2}
+
+
+# [1차]: ALPHA_GRID([0.01, 0.1, 1, 10, 100])마다 Ridge와 Lasso를 학습해 6개 원시 피처의 계수 변화 DataFrame을 반환합니다.
+# [2차]: 벌금(Alpha)을 약하게부터 강하게까지 5단계로 올리며 각 변수의 가중치가 어떻게 줄어드는지 기록장을 만듭니다.
+def compute_alpha_coefficient_paths(
+    X_train: pd.DataFrame,
+    y_train: pd.Series,
+    alphas: List[float] = None,
+) -> Tuple[pd.DataFrame, pd.DataFrame]:
+    """Ridge와 Lasso 각각에 대해 Alpha 값 변화별 회귀 계수 변화 테이블을 생성한다."""
+    # [1차]: alphas가 None이면 기본 ALPHA_GRID를 복사 사용합니다.
+    # [2차]: 따로 Alpha 목록을 안 주면 과제 필수 5단계(0.01~100)를 사용합니다.
+    alpha_list = list(alphas) if alphas is not None else list(ALPHA_GRID)
+    # [1차]: 각 alpha별 Ridge와 Lasso 계수 행을 누적할 리스트를 초기화합니다.
+    # [2차]: Ridge 기록장과 Lasso 기록장의 빈 페이지를 준비합니다.
+    ridge_rows: List[Dict[str, float]] = []
+    lasso_rows: List[Dict[str, float]] = []
+
+    # [1차]: 각 alpha 후보에 대해 독립적인 Pipeline을 학습하고 6개 핵심 피처 계수를 추출합니다.
+    # [2차]: 5단계 벌금마다 모델을 새로 훈련시켜 각 변수의 영향력 숫자를 받아 적습니다.
+    for alpha in alpha_list:
+        # [1차]: 전처리 + Ridge(L2 규제) 파이프라인을 조립하고 Train Set으로 학습합니다.
+        # [2차]: L2 안전벨트(Ridge)를 현재 강도(alpha)로 채워 학습시킵니다.
+        ridge_pipe = Pipeline(
+            steps=[
+                ("preprocessor", build_preprocessor()),
+                ("model", Ridge(alpha=alpha, random_state=RANDOM_STATE)),
+            ]
+        )
+        ridge_pipe.fit(X_train, y_train)
+        # [1차]: 전처리 후 피처명과 학습된 Ridge 회귀 계수(coef_)를 딕셔너리로 매핑합니다.
+        # [2차]: 각 피처 이름표 옆에 Ridge가 부여한 가중치 숫자를 짝지어 둡니다.
+        feature_names = get_transformed_feature_names(ridge_pipe.named_steps["preprocessor"])
+        ridge_coefs = dict(zip(feature_names, ridge_pipe.named_steps["model"].coef_))
+        # [1차]: 현재 alpha와 6개 핵심 피처 계수를 한 행으로 저장합니다.
+        # [2차]: Ridge 기록장에 이번 단계 결과를 한 줄 추가합니다.
+        ridge_row = {"alpha": float(alpha)}
+        for feat in RAW_FEATURE_COLS:
+            ridge_row[feat] = float(ridge_coefs[feat])
+        ridge_rows.append(ridge_row)
+
+        # [1차]: 전처리 + Lasso(L1 규제, max_iter=10000 수렴 보장) 파이프라인을 학습합니다.
+        # [2차]: 이번에는 L1 안전벨트(Lasso)를 같은 강도(alpha)로 채워 학습시킵니다.
+        lasso_pipe = Pipeline(
+            steps=[
+                ("preprocessor", build_preprocessor()),
+                ("model", Lasso(alpha=alpha, max_iter=10000, random_state=RANDOM_STATE)),
+            ]
+        )
+        lasso_pipe.fit(X_train, y_train)
+        # [1차]: 학습된 Lasso 계수를 피처명과 매핑하여 6개 핵심 피처 계수를 기록합니다.
+        # [2차]: Lasso가 어떤 잡음 변수를 0으로 꺼버렸는지 기록장에 한 줄 추가합니다.
+        lasso_coefs = dict(zip(feature_names, lasso_pipe.named_steps["model"].coef_))
+        lasso_row = {"alpha": float(alpha)}
+        for feat in RAW_FEATURE_COLS:
+            lasso_row[feat] = float(lasso_coefs[feat])
+        lasso_rows.append(lasso_row)
+
+    # [1차]: 리스트를 alpha 인덱스 기반 DataFrame으로 변환해 튜플로 반환합니다.
+    # [2차]: 그래프 그리기 좋게 Alpha를 행 제목으로 세운 두 장의 표를 돌려줍니다.
+    ridge_df = pd.DataFrame(ridge_rows).set_index("alpha")
+    lasso_df = pd.DataFrame(lasso_rows).set_index("alpha")
+    return ridge_df, lasso_df
+
+
+# [1차]: LinearRegression, Ridge, Lasso 3개 모델을 5-Fold CV와 Test Set으로 평가하고 Alpha 경로까지 반환합니다.
+# [2차]: 세 회귀 선수를 5번의 모의고사(CV)와 최종 수능(Test)에 출전시켜 종합 성적표를 완성합니다.
+def train_and_evaluate_regression(
+    X_train: pd.DataFrame,
+    y_train: pd.Series,
+    X_test: pd.DataFrame,
+    y_test: pd.Series,
+    alphas: List[float] = None,
+) -> Dict[str, object]:
+    """LinearRegression, Ridge, Lasso 회귀 모델을 5-Fold CV 및 Test Set으로 평가한다."""
+    # [1차]: 사용할 Alpha 후보 리스트를 확정합니다.
+    # [2차]: 규제 강도 실험 눈금을 확정합니다.
+    alpha_list = list(alphas) if alphas is not None else list(ALPHA_GRID)
+    # [1차]: 시드 42 고정 5-Fold 교차 검증 분할기를 생성합니다.
+    # [2차]: 공부용 8천 명을 5개 조로 공정하게 섞어 나누는 분할기를 준비합니다.
+    cv = KFold(n_splits=CV_FOLDS, shuffle=True, random_state=RANDOM_STATE)
+
+    # [1차]: 비교 대상 회귀 모델 3종(기본 선형, Ridge, Lasso)을 딕셔너리로 정의합니다.
+    # [2차]: 출전할 회귀 선수 3명의 명단을 작성합니다.
+    candidate_models = {
+        "LinearRegression": LinearRegression(),
+        "Ridge (alpha=1.0)": Ridge(alpha=1.0, random_state=RANDOM_STATE),
+        "Lasso (alpha=1.0)": Lasso(alpha=1.0, max_iter=10000, random_state=RANDOM_STATE),
+    }
+
+    # [1차]: 모델별 지표 리스트와 학습된 파이프라인 딕셔너리를 초기화합니다.
+    # [2차]: 성적표 목록과 훈련 완료된 모델 보관함을 비워 둡니다.
+    results: List[Dict[str, object]] = []
+    fitted_pipelines: Dict[str, Pipeline] = {}
+
+    # [1차]: 각 후보 모델마다 독립 Pipeline을 구성해 CV 평가 후 전체 Train 재학습 및 Test 평가를 수행합니다.
+    # [2차]: 선수 한 명씩 모의고사 5번을 치르고, 전체 공부 데이터로 최종 훈련한 뒤 수능(Test)을 봅니다.
+    for model_name, estimator in candidate_models.items():
+        # [1차]: 전처리와 회귀 추정기를 하나의 Pipeline으로 결합합니다.
+        # [2차]: 각 선수 전용 전처리 컨베이어를 연결합니다.
+        pipe = Pipeline(
+            steps=[
+                ("preprocessor", build_preprocessor()),
+                ("model", estimator),
+            ]
+        )
+
+        # [1차]: n_jobs=1(Windows 한글 경로 안전)으로 5-Fold CV의 RMSE, MAE, R²를 동시 산출합니다.
+        # [2차]: 5번의 모의고사 성적을 안전하게 단일 프로세스로 채점합니다.
+        cv_scores = cross_validate(
+            pipe,
+            X_train,
+            y_train,
+            cv=cv,
+            scoring={
+                "rmse": "neg_root_mean_squared_error",
+                "mae": "neg_mean_absolute_error",
+                "r2": "r2",
+            },
+            n_jobs=1,
+        )
+
+        # [1차]: 전체 Train Set으로 최종 파이프라인을 학습하고 Test Set 예측값을 생성합니다.
+        # [2차]: 8천 명 전체로 실력을 다진 뒤 숨겨 둔 2천 명 시험지를 풉니다.
+        pipe.fit(X_train, y_train)
+        y_pred_raw = pipe.predict(X_test)
+        # [1차]: Test 예측값을 0~1000 범위로 보정해 RMSE, MAE, R²를 계산합니다.
+        # [2차]: 수능 답안지를 채점해 최종 점수를 구합니다.
+        test_metrics = _evaluate_regression_predictions(y_test, y_pred_raw)
+
+        # [1차]: Scikit-learn의 음수 오차 부호(-)를 양수로 복원해 CV 및 Test 지표를 기록합니다.
+        # [2차]: 모의고사 평균 점수와 최종 수능 점수를 한 줄의 성적표로 정리합니다.
+        results.append(
+            {
+                "model_name": model_name,
+                "cv_rmse": float(-np.mean(cv_scores["test_rmse"])),
+                "cv_mae": float(-np.mean(cv_scores["test_mae"])),
+                "cv_r2": float(np.mean(cv_scores["test_r2"])),
+                "test_rmse": test_metrics["rmse"],
+                "test_mae": test_metrics["mae"],
+                "test_r2": test_metrics["r2"],
+                "pred_min": float(np.clip(y_pred_raw, 0.0, 1000.0).min()),
+                "pred_max": float(np.clip(y_pred_raw, 0.0, 1000.0).max()),
+            }
+        )
+        # [1차]: 학습 완료된 파이프라인을 딕셔너리에 보관합니다.
+        # [2차]: 훈련이 끝난 선수를 보관함에 저장합니다.
+        fitted_pipelines[model_name] = pipe
+
+    # [1차]: 시각화용 Ridge/Lasso Alpha별 계수 변화 테이블을 생성합니다.
+    # [2차]: 벌금 강도별 가중치 변화 그래프에 쓸 두 장의 기록표를 만듭니다.
+    ridge_path_df, lasso_path_df = compute_alpha_coefficient_paths(
+        X_train, y_train, alphas=alpha_list
+    )
+
+    # [1차]: 회귀 지표, 학습 파이프라인, Ridge/Lasso Alpha 경로를 종합 딕셔너리로 반환합니다.
+    # [2차]: 회귀 실험의 모든 성적표와 그래프 재료를 한 상자에 담아 돌려줍니다.
+    return {
+        "metrics": results,
+        "pipelines": fitted_pipelines,
+        "ridge_alpha_paths": ridge_path_df,
+        "lasso_alpha_paths": lasso_path_df,
+    }
+
+
+################################################################################
+# FILE: src/classification_models.py
+################################################################################
+"""연체 위험 예측(분류) 모델 학습, 불균형 처리, GridSearchCV 앙상블 최적화 모듈."""
+
+# [1차]: 반환 딕셔너리와 리스트 타입 힌트를 위해 typing 모듈을 불러옵니다.
+# [2차]: 함수의 입출력 구조를 명확히 적어 두기 위한 표기 도구입니다.
+from typing import Dict, List
+
+# [1차]: 수치 배열 처리를 위해 numpy를 불러옵니다.
+# [2차]: 예측 확률과 배열 계산을 돕는 수학 도구입니다.
+import numpy as np
+# [1차]: 피처 중요도 정렬 DataFrame 생성을 위해 pandas를 불러옵니다.
+# [2차]: 어떤 변수가 가장 중요한지 순위표를 만들기 위한 표 도구입니다.
+import pandas as pd
+# [1차]: 앙상블 분류 모델 RandomForestClassifier를 불러옵니다.
+# [2차]: 결정나무 100그루가 다수결 투표로 연체 여부를 판정하는 집단지성 모델입니다.
+from sklearn.ensemble import RandomForestClassifier
+# [1차]: 선형 이진 분류 모델 LogisticRegression을 불러옵니다.
+# [2차]: 고객 점수에 S자 곡선(시그모이드)을 씌워 연체 확률(0~1)을 뽑아내는 기본 분류기입니다.
+from sklearn.linear_model import LogisticRegression
+# [1차]: 이진 분류 5대 평가지표와 혼동 행렬 계산 함수를 불러옵니다.
+# [2차]: 분류 모델이 연체자를 얼마나 잘 잡았는지 채점하는 종합 채점기 세트입니다.
+from sklearn.metrics import (
+    accuracy_score,
+    confusion_matrix,
+    f1_score,
+    precision_score,
+    recall_score,
+    roc_auc_score,
+)
+# [1차]: 하이퍼파라미터 격자 탐색(GridSearchCV)과 불균형 비율 보존 교차검증(StratifiedKFold)을 불러옵니다.
+# [2차]: 36가지 설정 조합 중 최강 설정을 5번의 공정한 모의고사로 자동 찾아 주는 코치입니다.
+from sklearn.model_selection import GridSearchCV, StratifiedKFold
+# [1차]: 전처리와 분류기를 하나로 묶어 CV 내부 누수를 차단하는 Pipeline을 불러옵니다.
+# [2차]: 전처리 라인과 분류 모델을 밀봉 결합하는 도구입니다.
+from sklearn.pipeline import Pipeline
+
+# [1차]: config에서 교차검증 폴드 수, 시드, RandomForest 탐색 격자를 불러옵니다.
+# [2차]: 공통 기준표에서 5-Fold 규칙, 시드 42, 36조합 후보표를 가져옵니다.
+from src.config import CV_FOLDS, RANDOM_STATE, RF_PARAM_GRID
+# [1차]: 전처리 파이프라인 빌더와 출력 피처명 추출 함수를 불러옵니다.
+# [2차]: 전처리 공장과 변환 후 이름표 추출기를 연결합니다.
+from src.data_pipeline import build_preprocessor, get_transformed_feature_names
+
+
+# [1차]: 이진 분류 예측값(y_pred)과 양성 확률(y_prob)로부터 5대 지표와 혼동 행렬 딕셔너리를 생성합니다.
+# [2차]: 분류 모델이 제출한 답안지를 채점해 정확도·정밀도·재현율·F1·AUC 성적표를 찍어 냅니다.
+def _evaluate_binary_classifier(
+    model_name: str,
+    y_true: pd.Series,
+    y_pred: np.ndarray,
+    y_prob: np.ndarray,
+) -> Dict[str, object]:
+    """이진 분류 모델의 주요 성능 지표와 혼동 행렬을 계산한다."""
+    # [1차]: zero_division=0 옵션으로 분모가 0인 예외 상황에서도 안전하게 지표를 산출합니다.
+    # [2차]: 연체 예측이 0건인 극단 상황에서도 오류 없이 깔끔한 성적표 상자를 만들어 돌려줍니다.
+    return {
+        "model_name": model_name,
+        "accuracy": float(accuracy_score(y_true, y_pred)),
+        "precision": float(precision_score(y_true, y_pred, zero_division=0)),
+        "recall": float(recall_score(y_true, y_pred, zero_division=0)),
+        "f1_score": float(f1_score(y_true, y_pred, zero_division=0)),
+        "roc_auc": float(roc_auc_score(y_true, y_prob)),
+        "confusion_matrix": confusion_matrix(y_true, y_pred).tolist(),
+        "y_pred": y_pred,
+        "y_prob": y_prob,
+    }
+
+
+# [1차]: 기본 LR, 균형 가중치 LR, GridSearchCV 최적화 균형 RF 3종을 학습·평가하고 특징 중요도를 반환합니다.
+# [2차]: 불균형 미처리 모델 vs 가중치 균형 모델 vs 36조합 최적화 앙상블 3팀을 공정하게 겨루게 합니다.
+def train_and_evaluate_classification(
+    X_train: pd.DataFrame,
+    y_train: pd.Series,
+    X_test: pd.DataFrame,
+    y_test: pd.Series,
+    param_grid: Dict[str, List] = None,
+    cv_folds: int = CV_FOLDS,
+) -> Dict[str, object]:
+    """로지스틱 회귀(기본/가중치 균형)와 GridSearchCV 최적화 랜덤포레스트를 학습·평가한다."""
+    # [1차]: param_grid 인자가 None이면 config의 기본 36조합 RF_PARAM_GRID를 사용합니다.
+    # [2차]: 별도 탐색표가 없으면 미리 짜 둔 36조합 후보표를 사용합니다.
+    grid = param_grid if param_grid is not None else RF_PARAM_GRID
+    # [1차]: 각 폴드의 연체율(12%)을 동일하게 유지하는 StratifiedKFold 분할기를 생성합니다.
+    # [2차]: 5번의 모의고사마다 연체 고객 비율이 똑같이 12%가 되도록 공정하게 조를 짭니다.
+    cv = StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=RANDOM_STATE)
+
+    # [1차]: 모델별 평가 결과 리스트와 학습된 파이프라인 보관 딕셔너리를 초기화합니다.
+    # [2차]: 성적표 목록과 훈련 완료 모델 보관함을 준비합니다.
+    model_results: List[Dict[str, object]] = []
+    fitted_models: Dict[str, Pipeline] = {}
+
+    # 1. 불균형 미처리 대조군: LogisticRegression (Default)
+    # [1차]: class_weight 미적용 기본 LogisticRegression 파이프라인을 구성합니다.
+    # [2차]: 불균형 처리를 안 하면 어떤 함정에 빠지는지 보여 줄 대조군(기본 로지스틱 회귀)을 세팅합니다.
+    lr_default_pipe = Pipeline(
+        steps=[
+            ("preprocessor", build_preprocessor()),
+            ("model", LogisticRegression(max_iter=1000, random_state=RANDOM_STATE)),
+        ]
+    )
+    # [1차]: Train Set으로 학습한 뒤 Test Set의 이진 예측 및 연체(클래스 1) 확률을 추출합니다.
+    # [2차]: 공부 데이터로 훈련한 뒤 시험지 고객별 연체 여부와 연체 확률(0~1)을 예측합니다.
+    lr_default_pipe.fit(X_train, y_train)
+    lr_default_pred = lr_default_pipe.predict(X_test)
+    lr_default_prob = lr_default_pipe.predict_proba(X_test)[:, 1]
+    # [1차]: 대조군 모델의 성적을 채점해 결과 리스트와 모델 보관함에 추가합니다.
+    # [2차]: 첫 번째 선수의 성적표를 기록하고 모델을 보관합니다.
+    model_results.append(
+        _evaluate_binary_classifier(
+            "LogisticRegression (Default)",
+            y_test,
+            lr_default_pred,
+            lr_default_prob,
+        )
+    )
+    fitted_models["LogisticRegression (Default)"] = lr_default_pipe
+
+    # 2. 불균형 처리: LogisticRegression (class_weight='balanced')
+    # [1차]: 소수 클래스(연체)에 역빈도 가중치를 자동 부여하는 balanced LogisticRegression 파이프라인을 구성합니다.
+    # [2차]: 연체 고객을 놓치면 약 7.3배 더 큰 벌점을 매기도록 가중치 균형 옵션을 켠 선수를 준비합니다.
+    lr_balanced_pipe = Pipeline(
+        steps=[
+            ("preprocessor", build_preprocessor()),
+            (
+                "model",
+                LogisticRegression(
+                    class_weight="balanced",
+                    max_iter=1000,
+                    random_state=RANDOM_STATE,
+                ),
+            ),
+        ]
+    )
+    # [1차]: Train Set 학습 후 Test Set 이진 예측 및 양성 확률을 산출합니다.
+    # [2차]: 균형 가중치로 훈련한 뒤 시험지 고객들의 연체 위험을 예측합니다.
+    lr_balanced_pipe.fit(X_train, y_train)
+    lr_balanced_pred = lr_balanced_pipe.predict(X_test)
+    lr_balanced_prob = lr_balanced_pipe.predict_proba(X_test)[:, 1]
+    # [1차]: 균형 로지스틱 회귀 성적을 채점해 결과 리스트에 추가합니다.
+    # [2차]: 두 번째 선수의 성적표(Recall 대폭 상승!)를 기록합니다.
+    model_results.append(
+        _evaluate_binary_classifier(
+            "LogisticRegression (Balanced)",
+            y_test,
+            lr_balanced_pred,
+            lr_balanced_prob,
+        )
+    )
+    fitted_models["LogisticRegression (Balanced)"] = lr_balanced_pipe
+
+    # 3. 앙상블 + 불균형 처리 + GridSearchCV: RandomForestClassifier
+    # [1차]: class_weight='balanced'와 n_jobs=1(한글 경로 안전)이 적용된 RandomForest 파이프라인을 구성합니다.
+    # [2차]: 결정나무 숲(RandomForest)에 균형 가중치를 켠 에이스 앙상블 팀을 준비합니다.
+    rf_pipe = Pipeline(
+        steps=[
+            ("preprocessor", build_preprocessor()),
+            (
+                "model",
+                RandomForestClassifier(
+                    class_weight="balanced",
+                    random_state=RANDOM_STATE,
+                    n_jobs=1,
+                ),
+            ),
+        ]
+    )
+
+    # [1차]: F1-Score를 최적화 목표로 5-Fold Stratified GridSearchCV를 구성하고 우승 모델을 자동 재학습(refit=True)합니다.
+    # [2차]: 36가지 세팅을 모두 5번씩 모의고사 쳐서 F1 점수가 제일 높은 최강 세팅을 자동으로 뽑아 재훈련합니다.
+    grid_search = GridSearchCV(
+        estimator=rf_pipe,
+        param_grid=grid,
+        cv=cv,
+        scoring="f1",
+        n_jobs=1,
+        refit=True,
+    )
+    # [1차]: 오직 Train Set에서만 GridSearchCV 탐색 및 최종 refit을 수행합니다(Test 완전 격리).
+    # [2차]: 시험지(Test)는 절대 보지 않고 공부용 8천 명 안에서만 최강 조합을 찾아냅니다.
+    grid_search.fit(X_train, y_train)
+
+    # [1차]: 최적 하이퍼파라미터로 재학습된 최고 성능 파이프라인(best_estimator_)을 꺼냅니다.
+    # [2차]: 36개 후보 중 결승 우승을 차지한 최종 모델을 무대 위로 불러옵니다.
+    best_rf_pipe: Pipeline = grid_search.best_estimator_
+    # [1차]: 우승 모델로 Test Set의 최종 이진 예측값과 연체 확률을 계산합니다.
+    # [2차]: 우승 모델이 숨겨 둔 2천 명 시험지를 풀어 연체 여부와 확률을 제출합니다.
+    rf_pred = best_rf_pipe.predict(X_test)
+    rf_prob = best_rf_pipe.predict_proba(X_test)[:, 1]
+    # [1차]: 우승 모델의 Test 성적표에 최적 파라미터와 CV 최고 F1 점수를 함께 기록합니다.
+    # [2차]: 우승 모델의 수능 성적표에 우승 세팅 정보와 모의고사 최고점을 메모해 둡니다.
+    rf_metrics = _evaluate_binary_classifier(
+        "RandomForest (GridSearchCV + Balanced)",
+        y_test,
+        rf_pred,
+        rf_prob,
+    )
+    rf_metrics["best_params"] = dict(grid_search.best_params_)
+    rf_metrics["best_cv_f1"] = float(grid_search.best_score_)
+    model_results.append(rf_metrics)
+    fitted_models["RandomForest (GridSearchCV + Balanced)"] = best_rf_pipe
+
+    # 특징 중요도(Feature Importance) 추출
+    # [1차]: 전처리 파이프라인의 출력 피처명과 RandomForest의 Gini 중요도(feature_importances_)를 매핑·내림차순 정렬합니다.
+    # [2차]: 모델이 연체를 판단할 때 어떤 변수를 가장 중요하게 참고했는지 1등부터 꼴찌까지 순위표를 만듭니다.
+    feature_names = get_transformed_feature_names(best_rf_pipe.named_steps["preprocessor"])
+    importances = best_rf_pipe.named_steps["model"].feature_importances_
+    importance_df = (
+        pd.DataFrame({"feature": feature_names, "importance": importances})
+        .sort_values(by="importance", ascending=False)
+        .reset_index(drop=True)
+    )
+
+    # [1차]: 격자 탐색의 총 조합 수(각 파라미터 후보 개수의 곱)를 계산해 100조합 이하 준수 증명에 활용합니다.
+    # [2차]: 실제로 몇 가지 세팅 조합을 시험해 봤는지 총 개수를 곱셈으로 집계합니다.
+    total_combinations = 1
+    for values in grid.values():
+        total_combinations *= len(values)
+
+    # [1차]: 3개 분류 모델 지표, 파이프라인, 최적 파라미터, CV F1, 조합 수, 중요도 표를 반환합니다.
+    # [2차]: 분류 실험의 모든 성적표와 특징 중요도 순위표를 한 상자에 담아 돌려줍니다.
+    return {
+        "metrics": model_results,
+        "pipelines": fitted_models,
+        "best_rf_params": dict(grid_search.best_params_),
+        "best_rf_cv_f1": float(grid_search.best_score_),
+        "grid_total_combinations": total_combinations,
+        "feature_importance": importance_df,
+    }
+
+
+################################################################################
+# FILE: src/visualization.py
+################################################################################
+"""회귀 규제 계수 경로, 혼동 행렬, ROC-AUC 곡선, 특징 중요도 시각화 저장 모듈."""
+
+# [1차]: 저장 파일 경로 생성과 디렉터리 관리를 위해 pathlib.Path를 불러옵니다.
+# [2차]: 차트 이미지를 저장할 폴더와 파일 주소를 깔끔하게 다루는 도구입니다.
+from pathlib import Path
+# [1차]: 타입 힌트(Dict, List)를 명시하기 위해 typing 모듈을 불러옵니다.
+# [2차]: 함수에 어떤 종류의 자료가 들어오는지 안내표를 달아 두는 도구입니다.
+from typing import Dict, List
+
+# [1차]: 그래프 도화지 생성 및 이미지 저장을 위해 matplotlib.pyplot을 불러옵니다.
+# [2차]: 파이썬에서 선·막대·곡선 그래프를 그리는 핵심 붓 도구입니다.
+import matplotlib.pyplot as plt
+# [1차]: 혼동 행렬 배열 변환을 위해 numpy를 불러옵니다.
+# [2차]: 2x2 숫자 표를 행렬 형태로 다루기 위한 수학 도구입니다.
+import numpy as np
+# [1차]: Alpha 계수 테이블과 특징 중요도 DataFrame을 다루기 위해 pandas를 불러옵니다.
+# [2차]: 표에 담긴 숫자를 꺼내 그래프에 그려 넣기 위한 도구입니다.
+import pandas as pd
+# [1차]: 혼동 행렬 히트맵을 보기 좋게 렌더링하기 위해 seaborn을 불러옵니다.
+# [2차]: 숫자 표에 색상 농도를 입혀 한눈에 들어오게 꾸며 주는 인포그래픽 도구입니다.
+import seaborn as sns
+# [1차]: 임계값 변화에 따른 FPR/TPR 좌표를 계산하기 위해 roc_curve를 불러옵니다.
+# [2차]: ROC 곡선을 그릴 수 있게 X축(오탐률)과 Y축(탐지율) 점들을 뽑아 주는 도구입니다.
+from sklearn.metrics import roc_curve
+
+# [1차]: 한글 폰트 자동 설정 함수를 src.config에서 불러옵니다.
+# [2차]: 그래프 제목의 한글이 깨지지 않게 글꼴을 먼저 세팅하는 도우미입니다.
+from src.config import configure_korean_font
+
+
+# [1차]: Ridge(L2)와 Lasso(L1)의 Alpha별 계수 변화 DataFrame을 좌우 2패널 선 그래프로 저장합니다.
+# [2차]: 벌금(Alpha)이 세질수록 두 규제 모델이 각 변수의 가중치를 어떻게 줄이는지 나란히 그려 비교합니다.
+def plot_alpha_coefficient_paths(
+    ridge_df: pd.DataFrame,
+    lasso_df: pd.DataFrame,
+    save_path: Path,
+) -> Path:
+    """Ridge(L2)와 Lasso(L1)의 Alpha 변화에 따른 회귀 계수 변화 그래프를 저장한다."""
+    # [1차]: 한글 폰트와 Agg 백엔드를 설정하고 저장 폴더가 없으면 자동 생성합니다.
+    # [2차]: 한글 붓을 준비하고 그림을 넣을 액자 폴더가 없으면 먼저 만들어 둡니다.
+    configure_korean_font()
+    save_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # [1차]: 1행 2열(가로 14 x 세로 5.5 인치, 150 DPI) 서브플롯 도화지를 생성합니다.
+    # [2차]: 왼쪽은 Ridge, 오른쪽은 Lasso를 나란히 그릴 넓은 도화지 2칸을 펼칩니다.
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5.5), dpi=150)
+
+    # [1차]: Ridge의 각 피처 컬럼을 로그 X축(Alpha)에 대해 마커가 있는 선 그래프로 그립니다.
+    # [2차]: 왼쪽 도화지에 6개 변수의 가중치 변화 궤적을 색깔별 선으로 그려 넣습니다.
+    for col in ridge_df.columns:
+        axes[0].plot(
+            ridge_df.index,
+            ridge_df[col],
+            marker="o",
+            linewidth=2.0,
+            label=col,
+        )
+    # [1차]: Alpha 축을 로그 스케일로 설정하고 명시적 눈금 라벨로 음수 지수 글리프 경고를 방지합니다.
+    # [2차]: 0.01에서 100까지 10배씩 커지는 눈금을 보기 좋게 간격을 맞춰 표시합니다.
+    axes[0].set_xscale("log")
+    axes[0].set_xticks(ridge_df.index)
+    axes[0].set_xticklabels([str(a) for a in ridge_df.index])
+    # [1차]: 계수 0 기준선을 점선으로 추가하고 제목·축 라벨·격자·범례를 꾸밉니다.
+    # [2차]: 가중치가 0이 되는 기준선을 긋고 제목과 안내표(범례)를 깔끔하게 붙입니다.
+    axes[0].axhline(0.0, color="#666666", linestyle="--", linewidth=1.0)
+    axes[0].set_title("Ridge (L2 규제) Alpha별 회귀 계수 변화", fontsize=12, fontweight="bold")
+    axes[0].set_xlabel("규제 강도 Alpha (로그 스케일)", fontsize=10)
+    axes[0].set_ylabel("표준화 회귀 계수 (Weight)", fontsize=10)
+    axes[0].grid(True, linestyle=":", alpha=0.6)
+    axes[0].legend(fontsize=8.5, loc="best")
+
+    # [1차]: 오른쪽 패널에 Lasso의 각 피처 계수 변화 궤적을 사각 마커 선으로 그립니다.
+    # [2차]: 오른쪽 도화지에 Lasso가 잡음 변수를 0으로 꺼버리는 모습을 선으로 그립니다.
+    for col in lasso_df.columns:
+        axes[1].plot(
+            lasso_df.index,
+            lasso_df[col],
+            marker="s",
+            linewidth=2.0,
+            label=col,
+        )
+    axes[1].set_xscale("log")
+    axes[1].set_xticks(lasso_df.index)
+    axes[1].set_xticklabels([str(a) for a in lasso_df.index])
+    axes[1].axhline(0.0, color="#666666", linestyle="--", linewidth=1.0)
+    axes[1].set_title("Lasso (L1 규제) Alpha별 회귀 계수 변화", fontsize=12, fontweight="bold")
+    axes[1].set_xlabel("규제 강도 Alpha (로그 스케일)", fontsize=10)
+    axes[1].set_ylabel("표준화 회귀 계수 (Weight)", fontsize=10)
+    axes[1].grid(True, linestyle=":", alpha=0.6)
+    axes[1].legend(fontsize=8.5, loc="best")
+
+    # [1차]: 전체 제목과 여백을 정렬한 뒤 PNG 파일로 저장하고 메모리 누수 방지를 위해 Figure를 닫습니다.
+    # [2차]: 큰 제목을 달아 사진 파일로 인화한 뒤 사용한 도화지를 정리합니다.
+    plt.suptitle("신용 점수 회귀 모델: 규제 강도(Alpha)에 따른 피처 가중치 수축 비교", fontsize=14, fontweight="bold")
+    plt.tight_layout()
+    fig.savefig(save_path, bbox_inches="tight")
+    plt.close(fig)
+    return save_path
+
+
+# [1차]: 베이스라인·균형 LR·최적 RF 3개 모델의 2x2 혼동 행렬 히트맵을 나란히 그려 저장합니다.
+# [2차]: 각 모델이 정상/연체 고객을 몇 명 맞히고 몇 명 놓쳤는지 4칸 숫자 표로 나란히 비교합니다.
+def plot_confusion_matrices(
+    comparison_results: List[Dict[str, object]],
+    save_path: Path,
+) -> Path:
+    """베이스라인과 주요 머신러닝 분류 모델의 Confusion Matrix 히트맵을 나란히 저장한다."""
+    configure_korean_font()
+    save_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # [1차]: 비교 대상 중 핵심 대표 모델 3종을 필터링하고, 없으면 앞 3개를 기본 선택합니다.
+    # [2차]: 대표 선수 3명(베이스라인, 균형 로지스틱, 랜덤포레스트)의 채점표를 골라냅니다.
+    selected = [
+        item
+        for item in comparison_results
+        if item["model_name"]
+        in {
+            "Rule-Based Baseline (6 Rules)",
+            "LogisticRegression (Balanced)",
+            "RandomForest (GridSearchCV + Balanced)",
+        }
+    ]
+    if not selected:
+        selected = comparison_results[:3]
+
+    # [1차]: 선택된 모델 수만큼 가로 서브플롯을 생성합니다(단일 모델일 때 리스트로 래핑).
+    # [2차]: 선수 인원수에 맞춰 나란히 배치할 도화지 칸을 준비합니다.
+    fig, axes = plt.subplots(1, len(selected), figsize=(5.2 * len(selected), 4.6), dpi=150)
+    if len(selected) == 1:
+        axes = [axes]
+
+    # [1차]: 각 서브플롯에 정수 주석(fmt='d')이 포함된 파란색 계열 seaborn 히트맵을 렌더링합니다.
+    # [2차]: 숫자가 클수록 진한 파란색이 칠해지는 4칸 표를 그려 한눈에 비교하게 만듭니다.
+    labels = ["정상 (0)", "연체 (1)"]
+    for ax, item in zip(axes, selected):
+        cm = np.array(item["confusion_matrix"])
+        sns.heatmap(
+            cm,
+            annot=True,
+            fmt="d",
+            cmap="Blues",
+            cbar=False,
+            xticklabels=labels,
+            yticklabels=labels,
+            ax=ax,
+            annot_kws={"size": 12, "weight": "bold"},
+        )
+        ax.set_title(
+            f"{item['model_name']}\n(F1={item['f1_score']:.3f}, Recall={item['recall']:.3f})",
+            fontsize=10.5,
+            fontweight="bold",
+        )
+        ax.set_xlabel("예측값 (Predicted)", fontsize=10)
+        ax.set_ylabel("실제값 (Actual)", fontsize=10)
+
+    plt.suptitle("연체 위험 분류 모델별 Confusion Matrix 비교", fontsize=13.5, fontweight="bold")
+    plt.tight_layout()
+    fig.savefig(save_path, bbox_inches="tight")
+    plt.close(fig)
+    return save_path
+
+
+# [1차]: 모든 분류 모델과 베이스라인의 ROC 곡선 및 범례 내 AUC 수치를 단일 그래프에 그려 저장합니다.
+# [2차]: 모든 모델의 연체 탐지 실력을 한 도화지 위 곡선으로 겹쳐 그려 누가 좌상단에 제일 가까운지 비교합니다.
+def plot_roc_auc_curves(
+    y_test: pd.Series,
+    comparison_results: List[Dict[str, object]],
+    save_path: Path,
+) -> Path:
+    """베이스라인과 모든 분류 모델의 ROC 곡선 및 AUC 수치를 단일 그래프에 저장한다."""
+    configure_korean_font()
+    save_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # [1차]: 단일 도화지와 모델 구분용 4색 팔레트를 준비합니다.
+    # [2차]: 4개 모델 곡선이 헷갈리지 않게 서로 다른 4가지 색연필을 준비합니다.
+    fig, ax = plt.subplots(figsize=(8.2, 6.2), dpi=150)
+    palette = ["#E63946", "#457B9D", "#2A9D8F", "#1D3557"]
+
+    # [1차]: 각 모델의 예측 확률(y_prob)로 FPR/TPR 곡선을 계산해 범례에 AUC 4자리 수치를 명시합니다.
+    # [2차]: 베이스라인은 점선, ML 모델은 실선으로 그려 성능 차이를 직관적으로 대비시킵니다.
+    for idx, item in enumerate(comparison_results):
+        fpr, tpr, _ = roc_curve(y_test, item["y_prob"])
+        auc_val = item["roc_auc"]
+        color = palette[idx % len(palette)]
+        linestyle = "--" if "Baseline" in str(item["model_name"]) else "-"
+        ax.plot(
+            fpr,
+            tpr,
+            color=color,
+            linestyle=linestyle,
+            linewidth=2.3,
+            label=f"{item['model_name']} (AUC = {auc_val:.4f})",
+        )
+
+    # [1차]: 무작위 추측 기준선(대각선 AUC=0.5000)을 추가하고 축·제목·범례를 설정합니다.
+    # [2차]: 동전 던지기 기준 대각선을 그어 우리 모델이 얼마나 뛰어난지 기준점을 보여 줍니다.
+    ax.plot([0, 1], [0, 1], color="#999999", linestyle=":", linewidth=1.4, label="Random Guess (AUC = 0.5000)")
+    ax.set_xlim([-0.02, 1.02])
+    ax.set_ylim([-0.02, 1.04])
+    ax.set_xlabel("False Positive Rate (정상 고객을 연체로 오탐한 비율)", fontsize=10.5)
+    ax.set_ylabel("True Positive Rate / Recall (실제 연체 고객 탐지율)", fontsize=10.5)
+    ax.set_title("베이스라인 vs 머신러닝 분류 모델 ROC-AUC 곡선 비교", fontsize=13, fontweight="bold")
+    ax.grid(True, linestyle=":", alpha=0.6)
+    ax.legend(loc="lower right", fontsize=9.5, frameon=True)
+
+    plt.tight_layout()
+    fig.savefig(save_path, bbox_inches="tight")
+    plt.close(fig)
+    return save_path
+
+
+# [1차]: 상위 top_n개 피처의 중요도를 가로 막대 그래프(barh)와 수치 라벨로 시각화해 저장합니다.
+# [2차]: 모델이 연체를 가려낼 때 가장 크게 참고한 변수 순위를 한눈에 보는 가로 막대 순위표로 그립니다.
+def plot_feature_importance(
+    importance_df: pd.DataFrame,
+    save_path: Path,
+    top_n: int = 10,
+) -> Path:
+    """최적 Random Forest 모델의 특징 중요도(Feature Importance) 가로 막대 차트를 저장한다."""
+    configure_korean_font()
+    save_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # [1차]: 상위 top_n개를 추출한 뒤 가장 중요한 변수가 맨 위에 오도록 행 순서를 역순([::-1]) 정렬합니다.
+    # [2차]: 1등 변수가 그래프 맨 꼭대기에 자리 잡도록 위아래 순서를 뒤집어 줍니다.
+    plot_df = importance_df.head(top_n).iloc[::-1]
+
+    # [1차]: 가로 막대 차트를 그리고 각 막대 오른쪽 끝에 소수점 4자리 중요도 수치를 표시합니다.
+    # [2차]: 막대 끝마다 정확한 기여도 점수를 적어 넣어 눈대중 없이 바로 읽을 수 있게 합니다.
+    fig, ax = plt.subplots(figsize=(9.0, 5.4), dpi=150)
+    bars = ax.barh(
+        plot_df["feature"],
+        plot_df["importance"],
+        color="#2A9D8F",
+        edgecolor="#1D3557",
+        linewidth=0.8,
+    )
+
+    for bar in bars:
+        width = bar.get_width()
+        ax.text(
+            width + 0.005,
+            bar.get_y() + bar.get_height() / 2.0,
+            f"{width:.4f}",
+            va="center",
+            fontsize=9.5,
+            fontweight="bold",
+        )
+
+    # [1차]: 텍스트 라벨이 잘리지 않도록 X축 상한을 최댓값의 1.18배로 여유 있게 설정합니다.
+    # [2차]: 막대 오른쪽 숫자가 도화지 밖으로 삐져나가지 않게 여백을 넉넉히 확보합니다.
+    ax.set_xlim(0, max(plot_df["importance"]) * 1.18)
+    ax.set_xlabel("특징 중요도 (Gini Importance)", fontsize=10.5)
+    ax.set_ylabel("피처명 (Feature)", fontsize=10.5)
+    ax.set_title("Random Forest 앙상블 모델 특징 중요도 (Feature Importance)", fontsize=13, fontweight="bold")
+    ax.grid(axis="x", linestyle=":", alpha=0.6)
+
+    plt.tight_layout()
+    fig.savefig(save_path, bbox_inches="tight")
+    plt.close(fig)
+    return save_path
+
+
+################################################################################
+# FILE: main.py
+################################################################################
+"""금융 신용 점수 예측(회귀) 및 연체 위험 예측(분류) 전체 ML 파이프라인 실행 CLI."""
+
+# [1차]: 명령행 인자(--data, --output-dir, --skip-plots) 파싱을 위해 argparse를 불러옵니다.
+# [2차]: 터미널에서 옵션을 붙여 프로그램을 실행할 수 있게 해 주는 주문 접수원입니다.
+import argparse
+# [1차]: 최종 실행 지표를 metrics_summary.json으로 저장하기 위해 json 모듈을 불러옵니다.
+# [2차]: 성적표 숫자를 다른 프로그램도 쉽게 읽을 수 있는 표준 문서(JSON)로 저장하는 도구입니다.
+import json
+# [1차]: Windows 콘솔 표준 출력 UTF-8 재설정을 위해 sys 모듈을 불러옵니다.
+# [2차]: 터미널 창에 한글이 깨지지 않게 출력 통로를 조절하는 시스템 도구입니다.
+import sys
+# [1차]: 파일 및 출력 디렉터리 경로 처리를 위해 pathlib.Path를 불러옵니다.
+# [2차]: 폴더와 파일 주소를 깔끔하게 다루는 주소록 도구입니다.
+from pathlib import Path
+# [1차]: 타입 힌트(Dict, List)를 명시하기 위해 typing 모듈을 불러옵니다.
+# [2차]: 함수의 입출력 자료 형태를 안내하는 이름표 도구입니다.
+from typing import Dict, List
+
+# [1차]: 프로젝트의 각 책임 모듈(베이스라인, 분류, 설정, 전처리, 회귀, 시각화)을 불러옵니다.
+# [2차]: 각 부서 전문가(심사규칙·전처리·회귀·분류·디자이너)를 총지휘 본부로 소집합니다.
+from src.baseline import RuleBasedCreditBaseline
+from src.classification_models import train_and_evaluate_classification
+from src.config import DEFAULT_DATA_PATH, DEFAULT_OUTPUT_DIR, RANDOM_STATE, TEST_SIZE
+from src.data_pipeline import load_finance_data, split_dataset
+from src.regression_models import train_and_evaluate_regression
+from src.visualization import (
+    plot_alpha_coefficient_paths,
+    plot_confusion_matrices,
+    plot_feature_importance,
+    plot_roc_auc_curves,
+)
+
+
+# [1차]: stdout이 reconfigure 메서드를 지원하면 인코딩을 UTF-8로 강제 전환합니다.
+# [2차]: 윈도우 터미널에서도 한글 성적표가 외계어로 깨지지 않게 출력 언어를 UTF-8로 맞춥니다.
+def _configure_utf8_stdout() -> None:
+    """Windows 콘솔 환경에서 한글 출력 깨짐을 방지하기 위해 UTF-8을 강제한다."""
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
+
+
+# [1차]: JSON 직렬화가 불가능한 numpy 배열(y_pred, y_prob)을 제외한 순수 지표 딕셔너리 목록을 생성합니다.
+# [2차]: 요약 보고서에 필요 없는 거대한 예측 배열은 빼고 핵심 점수 숫자만 깔끔하게 추려 냅니다.
+def _serialize_classification_metrics(items: List[Dict[str, object]]) -> List[Dict[str, object]]:
+    """JSON 저장을 위해 numpy 배열(y_pred, y_prob)을 제외한 지표 딕셔너리 목록을 반환한다."""
+    cleaned: List[Dict[str, object]] = []
+    for item in items:
+        row = {k: v for k, v in item.items() if k not in {"y_pred", "y_prob"}}
+        cleaned.append(row)
+    return cleaned
+
+
+# [1차]: 데이터 로드 -> 8:2 분할 -> 베이스라인 -> 회귀 -> 분류 -> 차트 4종 -> 요약 JSON 저장을 일괄 수행합니다.
+# [2차]: 총지휘자가 1번 공정부터 마지막 보고서 인쇄까지 전체 공장을 한 번에 가동하는 메인 엔진입니다.
+def run_full_pipeline(
+    data_path: Path = DEFAULT_DATA_PATH,
+    output_dir: Path = DEFAULT_OUTPUT_DIR,
+    skip_plots: bool = False,
+) -> Dict[str, object]:
+    """데이터 로드부터 베이스라인/회귀/분류 모델 학습, 시각화, 요약 JSON 저장까지 일괄 수행한다."""
+    # [1차]: CSV를 검증 로드한 뒤 시드 42 고정 8:2 계층 분할로 Train/Test를 격리합니다.
+    # [2차]: 고객 명단을 검문해 불러온 뒤 공부용(8천)과 시험용(2천)으로 먼저 딱 갈라놓습니다.
+    df = load_finance_data(data_path)
+    dataset = split_dataset(df, test_size=TEST_SIZE, random_state=RANDOM_STATE)
+
+    # 1. 규칙 기반 베이스라인 평가
+    # [1차]: 6개 if-else 규칙 베이스라인 모델로 Test Set 기준 성능을 측정합니다.
+    # [2차]: 먼저 베테랑 은행원의 수기 체크리스트가 시험지에서 몇 점을 받는지 기록합니다.
+    baseline = RuleBasedCreditBaseline(decision_threshold=2)
+    baseline_metrics = baseline.evaluate(dataset.X_test, dataset.y_clf_test)
+
+    # 2. 신용 점수 예측 (회귀) 학습 및 평가
+    # [1차]: Linear/Ridge/Lasso 5-Fold CV, Test 평가 및 Alpha별 계수 변화 경로를 산출합니다.
+    # [2차]: 회귀 팀을 가동해 0~1000점 신용 점수 예측 성적표와 Alpha 계수 표를 뽑습니다.
+    reg_results = train_and_evaluate_regression(
+        dataset.X_train,
+        dataset.y_reg_train,
+        dataset.X_test,
+        dataset.y_reg_test,
+    )
+
+    # 3. 연체 위험 예측 (분류) 학습 및 평가
+    # [1차]: 기본 LR, 균형 LR, GridSearchCV 최적화 균형 RF를 학습·평가하고 특징 중요도를 추출합니다.
+    # [2차]: 분류 팀을 가동해 불균형 처리 효과와 36조합 최적화 앙상블 우승 모델을 평가합니다.
+    clf_results = train_and_evaluate_classification(
+        dataset.X_train,
+        dataset.y_clf_train,
+        dataset.X_test,
+        dataset.y_clf_test,
+    )
+
+    # [1차]: 베이스라인 성적과 ML 분류 모델 3종 성적을 단일 비교 리스트로 결합합니다.
+    # [2차]: 사람 규칙과 AI 모델 3명의 성적표를 한 줄로 나란히 세워 비교 준비를 마칩니다.
+    all_clf_comparison = [baseline_metrics] + clf_results["metrics"]
+
+    # [1차]: 결과 저장 폴더를 생성하고 skip_plots가 False이면 필수 4종 PNG 차트를 저장합니다.
+    # [2차]: 결과물 보관함을 만들고 디자이너에게 4장의 핵심 그래프를 그려 달라고 지시합니다.
+    output_dir.mkdir(parents=True, exist_ok=True)
+    generated_plots: List[str] = []
+
+    if not skip_plots:
+        plot_files = [
+            plot_alpha_coefficient_paths(
+                reg_results["ridge_alpha_paths"],
+                reg_results["lasso_alpha_paths"],
+                output_dir / "regression_alpha_coefficients.png",
+            ),
+            plot_confusion_matrices(
+                all_clf_comparison,
+                output_dir / "classification_confusion_matrix.png",
+            ),
+            plot_roc_auc_curves(
+                dataset.y_clf_test,
+                all_clf_comparison,
+                output_dir / "classification_roc_auc.png",
+            ),
+            plot_feature_importance(
+                clf_results["feature_importance"],
+                output_dir / "feature_importance.png",
+            ),
+        ]
+        generated_plots = [str(p) for p in plot_files]
+
+    # [1차]: 데이터셋 통계·회귀 지표·분류 비교표·최적 RF 정보·상위 6개 특징 중요도를 JSON 구조로 조립합니다.
+    # [2차]: 전체 실험의 핵심 숫자를 한 장의 종합 요약 보고서(JSON)로 포장합니다.
+    summary_payload: Dict[str, object] = {
+        "dataset": {
+            "total_samples": int(len(df)),
+            "train_samples": int(len(dataset.X_train)),
+            "test_samples": int(len(dataset.X_test)),
+            "overdue_rate_pct": round(float(df["is_overdue"].mean() * 100.0), 2),
+            "random_state": RANDOM_STATE,
+        },
+        "regression_metrics": reg_results["metrics"],
+        "classification_comparison": _serialize_classification_metrics(all_clf_comparison),
+        "best_rf_params": clf_results["best_rf_params"],
+        "best_rf_cv_f1": clf_results["best_rf_cv_f1"],
+        "grid_total_combinations": clf_results["grid_total_combinations"],
+        "top_feature_importance": clf_results["feature_importance"].head(6).to_dict(orient="records"),
+        "generated_plots": generated_plots,
+    }
+
+    # [1차]: 요약 딕셔너리를 UTF-8 한글 보존(ensure_ascii=False) JSON 파일로 디스크에 기록합니다.
+    # [2차]: 완성된 요약 보고서를 outputs/metrics_summary.json 파일로 저장합니다.
+    summary_path = output_dir / "metrics_summary.json"
+    summary_path.write_text(
+        json.dumps(summary_payload, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return summary_payload
+
+
+# [1차]: summary 딕셔너리를 읽어 회귀·분류·GridSearchCV·특징 중요도 표를 터미널에 정렬 출력합니다.
+# [2차]: 방금 뽑아낸 실험 성적표를 사람이 읽기 좋게 깔끔한 터미널 표로 인쇄해 보여 줍니다.
+def _print_console_report(summary: Dict[str, object]) -> None:
+    """파이프라인 실행 결과를 콘솔에 표 형식으로 깔끔하게 출력한다."""
+    ds = summary["dataset"]
+    print("=" * 78)
+    print("  [금융 신용 점수(회귀) & 연체 위험(분류) ML 파이프라인 실행 결과]")
+    print("=" * 78)
+    print(
+        f"데이터셋: 총 {ds['total_samples']:,}건 "
+        f"(Train {ds['train_samples']:,} / Test {ds['test_samples']:,}) | "
+        f"연체율: {ds['overdue_rate_pct']:.2f}% | random_state={ds['random_state']}"
+    )
+
+    print("\n[1] 신용 점수 예측 (회귀) 성능 비교 (0~1000점 범위)")
+    print("-" * 78)
+    print(f"{'모델명':<26} | {'CV RMSE':>8} | {'Test RMSE':>9} | {'Test MAE':>8} | {'Test R2':>7}")
+    print("-" * 78)
+    for row in summary["regression_metrics"]:
+        print(
+            f"{row['model_name']:<26} | {row['cv_rmse']:>8.3f} | "
+            f"{row['test_rmse']:>9.3f} | {row['test_mae']:>8.3f} | {row['test_r2']:>7.4f}"
+        )
+
+    print("\n[2] 베이스라인 vs 머신러닝 연체 예측 (분류) 성능 비교")
+    print("-" * 78)
+    print(f"{'모델명':<38} | {'Acc':>6} | {'Prec':>6} | {'Rec':>6} | {'F1':>6} | {'AUC':>6}")
+    print("-" * 78)
+    for row in summary["classification_comparison"]:
+        print(
+            f"{row['model_name']:<38} | {row['accuracy']:>6.4f} | "
+            f"{row['precision']:>6.4f} | {row['recall']:>6.4f} | "
+            f"{row['f1_score']:>6.4f} | {row['roc_auc']:>6.4f}"
+        )
+
+    print("\n[3] RandomForest GridSearchCV 최적화 결과")
+    print("-" * 78)
+    print(f"탐색 조합 수: {summary['grid_total_combinations']}개 (100개 이하 준수)")
+    print(f"최적 하이퍼파라미터: {summary['best_rf_params']}")
+    print(f"최적 5-Fold CV F1-Score: {summary['best_rf_cv_f1']:.4f}")
+
+    print("\n[4] 특징 중요도 (Top 6)")
+    print("-" * 78)
+    for idx, feat in enumerate(summary["top_feature_importance"], start=1):
+        print(f"  {idx}. {feat['feature']:<20}: {feat['importance']:.4f}")
+    print("=" * 78)
+
+
+# [1차]: argparse.ArgumentParser로 CLI 옵션 3개를 정의하고 파싱된 Namespace를 반환합니다.
+# [2차]: 사용자가 터미널에 입력한 옵션(--data 등)을 읽어 들이는 주문서 해독기입니다.
+def parse_args() -> argparse.Namespace:
+    """CLI 명령행 인자를 파싱한다."""
+    parser = argparse.ArgumentParser(
+        description="금융 신용 점수 예측(회귀) 및 연체 위험 예측(분류) ML 파이프라인"
+    )
+    parser.add_argument(
+        "--data",
+        type=Path,
+        default=DEFAULT_DATA_PATH,
+        help="입력 CSV 데이터 파일 경로 (기본값: finance_data.csv)",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=DEFAULT_OUTPUT_DIR,
+        help="결과 차트 및 metrics_summary.json 저장 폴더 (기본값: outputs)",
+    )
+    parser.add_argument(
+        "--skip-plots",
+        action="store_true",
+        help="차트 이미지 생성을 생략하고 지표 계산만 수행",
+    )
+    return parser.parse_args()
+
+
+# [1차]: UTF-8 콘솔 설정 -> CLI 인자 파싱 -> 전체 파이프라인 실행 -> 콘솔 리포트 출력을 순차 호출합니다.
+# [2차]: 프로그램 시작 버튼을 누르면 준비부터 실행, 성적표 출력까지 차례대로 진행하는 출발점입니다.
+def main() -> None:
+    """CLI 엔트리포인트."""
+    _configure_utf8_stdout()
+    args = parse_args()
+    summary = run_full_pipeline(
+        data_path=args.data,
+        output_dir=args.output_dir,
+        skip_plots=args.skip_plots,
+    )
+    _print_console_report(summary)
+
+
+# [1차]: 스크립트가 직접 실행될 때만 main()을 호출하도록 파이썬 진입점 가드를 설정합니다.
+# [2차]: 다른 파일이 이 파일을 부품으로 빌려 갈 때는 자동 실행되지 않게 막아 주는 안전 스위치입니다.
+if __name__ == "__main__":
+    main()
+
