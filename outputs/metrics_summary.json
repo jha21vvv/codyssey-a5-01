@@ -1,0 +1,165 @@
+{
+  "dataset": {
+    "total_samples": 10000,
+    "train_samples": 8000,
+    "test_samples": 2000,
+    "overdue_rate_pct": 12.01,
+    "random_state": 42
+  },
+  "regression_metrics": [
+    {
+      "model_name": "LinearRegression",
+      "cv_rmse": 29.582939957968584,
+      "cv_mae": 23.516590695087494,
+      "cv_r2": 0.8621388722236851,
+      "test_rmse": 30.131808119034467,
+      "test_mae": 23.930627754807386,
+      "test_r2": 0.8611297538649482,
+      "pred_min": 109.19773760234716,
+      "pred_max": 619.8591297038108
+    },
+    {
+      "model_name": "Ridge (alpha=1.0)",
+      "cv_rmse": 29.590204774966132,
+      "cv_mae": 23.518596508879693,
+      "cv_r2": 0.8620716823377258,
+      "test_rmse": 30.13212520655607,
+      "test_mae": 23.93076661783579,
+      "test_r2": 0.8611268310895415,
+      "pred_min": 109.23281390732598,
+      "pred_max": 619.8258658207635
+    },
+    {
+      "model_name": "Lasso (alpha=1.0)",
+      "cv_rmse": 29.60904372428102,
+      "cv_mae": 23.54640563006774,
+      "cv_r2": 0.8618990520137435,
+      "test_rmse": 30.22027335961306,
+      "test_mae": 23.97694164074259,
+      "test_r2": 0.8603131268648613,
+      "pred_min": 115.47199076098667,
+      "pred_max": 614.4219784023992
+    }
+  ],
+  "classification_comparison": [
+    {
+      "model_name": "Rule-Based Baseline (6 Rules)",
+      "accuracy": 0.8115,
+      "precision": 0.3664717348927875,
+      "recall": 0.7833333333333333,
+      "f1_score": 0.49933598937583,
+      "roc_auc": 0.843772490530303,
+      "confusion_matrix": [
+        [
+          1435,
+          325
+        ],
+        [
+          52,
+          188
+        ]
+      ]
+    },
+    {
+      "model_name": "LogisticRegression (Default)",
+      "accuracy": 0.921,
+      "precision": 0.7135416666666666,
+      "recall": 0.5708333333333333,
+      "f1_score": 0.6342592592592593,
+      "roc_auc": 0.9501822916666666,
+      "confusion_matrix": [
+        [
+          1705,
+          55
+        ],
+        [
+          103,
+          137
+        ]
+      ]
+    },
+    {
+      "model_name": "LogisticRegression (Balanced)",
+      "accuracy": 0.879,
+      "precision": 0.4976303317535545,
+      "recall": 0.875,
+      "f1_score": 0.6344410876132931,
+      "roc_auc": 0.9498508522727273,
+      "confusion_matrix": [
+        [
+          1548,
+          212
+        ],
+        [
+          30,
+          210
+        ]
+      ]
+    },
+    {
+      "model_name": "RandomForest (GridSearchCV + Balanced)",
+      "accuracy": 0.9045,
+      "precision": 0.5782747603833865,
+      "recall": 0.7541666666666667,
+      "f1_score": 0.6546112115732369,
+      "roc_auc": 0.9406960227272727,
+      "confusion_matrix": [
+        [
+          1628,
+          132
+        ],
+        [
+          59,
+          181
+        ]
+      ],
+      "best_params": {
+        "model__max_depth": null,
+        "model__min_samples_leaf": 3,
+        "model__min_samples_split": 10,
+        "model__n_estimators": 100
+      },
+      "best_cv_f1": 0.6716278091566921
+    }
+  ],
+  "best_rf_params": {
+    "model__max_depth": null,
+    "model__min_samples_leaf": 3,
+    "model__min_samples_split": 10,
+    "model__n_estimators": 100
+  },
+  "best_rf_cv_f1": 0.6716278091566921,
+  "grid_total_combinations": 36,
+  "top_feature_importance": [
+    {
+      "feature": "annual_income",
+      "importance": 0.4804944360266567
+    },
+    {
+      "feature": "overdue_count_6m",
+      "importance": 0.21119454727113043
+    },
+    {
+      "feature": "debt_ratio",
+      "importance": 0.16946115875056716
+    },
+    {
+      "feature": "spending_score",
+      "importance": 0.05344300196286001
+    },
+    {
+      "feature": "age",
+      "importance": 0.04056349422853514
+    },
+    {
+      "feature": "credit_card_count",
+      "importance": 0.02716289893403844
+    }
+  ],
+  "generated_plots": [
+    "C:\\Users\\안재현\\Documents\\24_code\\2609_codyssey\\codyssey-a5-01\\outputs\\regression_alpha_coefficients.png",
+    "C:\\Users\\안재현\\Documents\\24_code\\2609_codyssey\\codyssey-a5-01\\outputs\\classification_confusion_matrix.png",
+    "C:\\Users\\안재현\\Documents\\24_code\\2609_codyssey\\codyssey-a5-01\\outputs\\classification_roc_auc.png",
+    "C:\\Users\\안재현\\Documents\\24_code\\2609_codyssey\\codyssey-a5-01\\outputs\\feature_importance.png"
+  ]
+}
