@@ -128,6 +128,28 @@ python -m unittest discover -s tests -v
 
 ---
 
+### 4.7 운영 제약(대기시간·리소스) 기반 서비스 우선순위(정확도 vs 속도) 모델 선택 기준표
+
+실제 은행 서비스 운영에서는 **정확도(F1/Recall)와 추론 속도·메모리 리소스 간의 트레이드오프**를 명시적 기준으로 관리해야 합니다. `src/classification_models.py`의 `benchmark_and_select_model()`과 CLI 옵션(`python main.py --service-priority [speed|accuracy|balanced]`)으로 운영 제약별 권장 모델을 자동 결정합니다.
+
+#### 1) 모델별 실측 추론 속도 및 리소스 벤치마크 (Test Set 2,000건 기준)
+| 모델명 | F1-Score | Recall | ROC-AUC | 2,000건 배치 추론 | 단건 대기시간 | 직렬화 모델 크기 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Rule-Based Baseline (6 Rules) | 0.4993 | 0.7833 | 0.8438 | 89.62 ms | 0.0448 ms/req | **0.1 KB** |
+| LogisticRegression (Default) | 0.6343 | 0.5708 | **0.9502** | **6.45 ms** | **0.0032 ms/req** | **3.3 KB** |
+| **LogisticRegression (Balanced)** | 0.6344 | **0.8750** | 0.9499 | **7.78 ms** | **0.0039 ms/req** | **3.3 KB** |
+| **RandomForest (GridSearchCV + Balanced)** | **0.6546** | 0.7542 | 0.9407 | 34.34 ms | 0.0172 ms/req | 4,772.1 KB (~4.66 MB) |
+
+#### 2) 운영 제약(대기시간·리소스) 기반 모델 선택 기준표
+| 서비스 시나리오 | 우선순위 | 대기시간 SLA | 메모리/리소스 제약 | 권장 모델 | 명시적 선택 근거 |
+| :--- | :---: | :---: | :---: | :--- | :--- |
+| **초저지연 실시간 사전 한도 조회 / 모바일·에지 API** | **속도·리소스 최우선 (`speed`)** | `< 1 ms/req` (초고트래픽) | `< 1 MB` 초경량 컨테이너 | **`LogisticRegression (Balanced)`** | RF 대비 **4.4배 빠른 추론(0.0039 ms/req)** 및 **1,446배 작은 모델 크기(3.3 KB)**를 유지하면서 Recall `0.8750`, AUC `0.9499` 확보 |
+| **정밀 대출 본심사 / 일괄 배치 리스크 평가** | **정확도·F1 최우선 (`accuracy`)** | `<= 50 ms/req` 또는 비동기 배치 | `>= 10 MB` 일반 서버 | **`RandomForest (GridSearchCV + Balanced)`** | 전체 모델 중 **최고 F1-Score(`0.6546`)** 달성, 비선형 상호작용 포착 및 비용 기반 임계값(`t=0.16`) 적용 시 손실 `31.58%` 절감 |
+| **표준 실시간 대출 심사 API (본 프로젝트 기본값)** | **SLA 균형 (`balanced`)** | `<= 10 ms/req` | 일반 API 서버 | **`RandomForest (GridSearchCV + Balanced)`** | 단건 `0.0172 ms/req`로 10 ms SLA를 여유 있게 충족하면서 최고 F1(`0.6546`) 제공 (`--service-priority balanced`) |
+| **ML 서빙 장애 시 Fallback / 규제 사유서 발급** | **안정성·설명력 최우선** | 무관 | 무의존(`0.1 KB`) | **`Rule-Based Baseline (6 Rules)`** | ML 파이프라인 장애 시 즉시 대체 가능한 Circuit Breaker Fallback 및 고객 거절 사유 코드(`R1~R6`) 100% 결정론적 제공 |
+
+---
+
 ## 5. 프로젝트 문서 가이드
 
 - [PLAN.md](PLAN.md): 모듈 설계, 예외 규격, 마일스톤 계획서

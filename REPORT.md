@@ -36,6 +36,12 @@
   3. **실증 결과 (Test Set 2,000건)**: 기본 임계값 `t = 0.50`에서는 `FN=59, FP=132`, 총 예상 손실 `36,100만 원`이었으나, 비용 최적 임계값 **`t = 0.16`** 적용 시 `FN=12(-47건), FP=374`, `Recall=0.9500`, 총 예상 손실 **`24,700만 원`**으로 **`11,400만 원`(-31.58%) 손실 절감**을 달성했습니다.
   4. **3구간 심사 정책 예시**: `p < 0.16` 자동 승인 / `0.16 ≤ p < 0.50` 보류(추가 증빙 심사) / `p ≥ 0.50` 자동 거절.
 
+### 1.5 서비스 우선순위(정확도 vs 속도) 및 운영 제약 기반 모델 선택 기준
+- **코드 구현**: `src/classification_models.py`의 `benchmark_and_select_model()` 및 `main.py --service-priority [speed|accuracy|balanced]`.
+- **실측 벤치마크 비교 (Test 2,000건)**:
+  - `LogisticRegression (Balanced)`: 단건 `0.0039 ms/req`, 모델 크기 `3.3 KB` (RF 대비 **4.4배 빠름, 1,446배 경량**), Recall `0.8750`, AUC `0.9499` → **초저지연·저리소스(`speed`) 환경 권장**.
+  - `RandomForest (GridSearchCV + Balanced)`: 단건 `0.0172 ms/req`, 모델 크기 `4,772.1 KB`, 최고 F1 `0.6546` → **10ms SLA 충족 일반 서버 및 정밀 본심사(`accuracy`/`balanced`) 환경 권장**.
+
 ---
 
 ## 2. 정량 성능 분석 및 인사이트

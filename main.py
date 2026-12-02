@@ -19,7 +19,10 @@ from typing import Dict, List
 # [1차]: 프로젝트의 각 책임 모듈(베이스라인, 분류, 설정, 전처리, 회귀, 시각화)을 불러옵니다.
 # [2차]: 각 부서 전문가(심사규칙·전처리·회귀·분류·디자이너)를 총지휘 본부로 소집합니다.
 from src.baseline import RuleBasedCreditBaseline
-from src.classification_models import train_and_evaluate_classification
+from src.classification_models import (
+    benchmark_and_select_model,
+    train_and_evaluate_classification,
+)
 from src.config import DEFAULT_DATA_PATH, DEFAULT_OUTPUT_DIR, RANDOM_STATE, TEST_SIZE
 from src.data_pipeline import load_finance_data, split_dataset
 from src.regression_models import train_and_evaluate_regression
@@ -60,6 +63,7 @@ def run_full_pipeline(
     data_path: Path = DEFAULT_DATA_PATH,
     output_dir: Path = DEFAULT_OUTPUT_DIR,
     skip_plots: bool = False,
+    service_priority: str = "balanced",
 ) -> Dict[str, object]:
     """데이터 로드부터 베이스라인/회귀/분류 모델 학습, 시각화, 요약 JSON 저장까지 일괄 수행한다."""
     # [1차]: CSV를 검증 로드한 뒤 시드 42 고정 8:2 계층 분할로 Train/Test를 격리합니다.
@@ -96,6 +100,18 @@ def run_full_pipeline(
     # [1차]: 베이스라인 성적과 ML 분류 모델 3종 성적을 단일 비교 리스트로 결합합니다.
     # [2차]: 사람 규칙과 AI 모델 3명의 성적표를 한 줄로 나란히 세워 비교 준비를 마칩니다.
     all_clf_comparison = [baseline_metrics] + clf_results["metrics"]
+
+    # [1차]: 운영 제약(추론 대기시간·모델 리소스)을 실측하고 서비스 우선순위(정확도 vs 속도)에 따른 권장 모델을 결정합니다.
+    # [2차]: 모든 모델의 속도와 용량을 측정한 뒤 현재 서비스 목표(속도/정확도/균형)에 맞는 운영 모델을 자동 선정합니다.
+    all_clf_models = {"Rule-Based Baseline (6 Rules)": baseline}
+    all_clf_models.update(clf_results["pipelines"])
+    service_model_selection = benchmark_and_select_model(
+        fitted_models=all_clf_models,
+        metrics_list=all_clf_comparison,
+        X_test=dataset.X_test,
+        service_priority=service_priority,
+        max_latency_ms_per_req=10.0,
+    )
 
     # [1차]: 결과 저장 폴더를 생성하고 skip_plots가 False이면 필수 4종 PNG 차트를 저장합니다.
     # [2차]: 결과물 보관함을 만들고 디자이너에게 4장의 핵심 그래프를 그려 달라고 지시합니다.
@@ -153,6 +169,7 @@ def run_full_pipeline(
         "top_feature_importance": clf_results["feature_importance"].head(6).to_dict(orient="records"),
         "ensemble_bias_variance_study": clf_results["bias_variance_study"],
         "cost_based_threshold_analysis": cost_summary,
+        "service_model_selection": service_model_selection,
         "generated_plots": generated_plots,
     }
 
@@ -238,6 +255,12 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="차트 이미지 생성을 생략하고 지표 계산만 수행",
     )
+    parser.add_argument(
+        "--service-priority",
+        choices=["speed", "accuracy", "balanced"],
+        default="balanced",
+        help="운영 서비스 우선순위 정책 선택 (speed: 초저지연, accuracy: 정확도 최우선, balanced: SLA 균형)",
+    )
     return parser.parse_args()
 
 
@@ -251,6 +274,7 @@ def main() -> None:
         data_path=args.data,
         output_dir=args.output_dir,
         skip_plots=args.skip_plots,
+        service_priority=args.service_priority,
     )
     _print_console_report(summary)
 

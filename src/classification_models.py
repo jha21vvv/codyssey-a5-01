@@ -1,7 +1,9 @@
 """연체 위험 예측(분류) 모델 학습, 불균형 처리, GridSearchCV 앙상블 최적화 모듈."""
 
-# [1차]: 반환 딕셔너리와 리스트 타입 힌트를 위해 typing 모듈을 불러옵니다.
-# [2차]: 함수의 입출력 구조를 명확히 적어 두기 위한 표기 도구입니다.
+# [1차]: 반환 딕셔너리와 리스트 타입 힌트, 모델 크기 측정(pickle), 추론 시간 측정(time)을 불러옵니다.
+# [2차]: 모델의 용량(KB)과 추론 속도(ms)를 실측해 운영 환경에 맞는 모델을 고르기 위한 계측 도구입니다.
+import pickle
+import time
 from typing import Dict, List
 
 # [1차]: 수치 배열 처리를 위해 numpy를 불러옵니다.
@@ -416,4 +418,71 @@ def optimize_cost_based_threshold(
         "cost_savings_krw_10k": cost_savings,
         "cost_savings_pct": cost_savings_pct,
         "sweep": sweep_records,
+    }
+
+
+# [1차]: 각 분류 모델의 추론 대기시간(배치/단건 ms)과 직렬화 용량(KB)을 실측하고, 서비스 우선순위(speed/accuracy/balanced)별 최적 모델을 선택합니다.
+# [2차]: 모든 모델의 달리기 속도(ms)와 몸무게(KB)를 직접 잰 뒤, '속도 최우선' vs '정확도 최우선' 서비스 상황에 딱 맞는 선수를 자동 선발합니다.
+def benchmark_and_select_model(
+    fitted_models: Dict[str, object],
+    metrics_list: List[Dict[str, object]],
+    X_test: pd.DataFrame,
+    service_priority: str = "balanced",
+    max_latency_ms_per_req: float = 10.0,
+) -> Dict[str, object]:
+    """운영 제약(추론 대기시간·모델 리소스)을 실측하고 서비스 우선순위별 권장 모델을 결정한다."""
+    # [1차]: 모델명 기준으로 기존 성능 지표(F1, Recall, AUC)를 빠르게 조회할 딕셔너리를 구성합니다.
+    # [2차]: 모델 이름으로 F1·AUC 성적을 바로 찾아볼 수 있는 색인표를 만듭니다.
+    metric_by_name = {str(m["model_name"]): m for m in metrics_list}
+    benchmarks: List[Dict[str, object]] = []
+
+    # [1차]: 각 모델에 대해 Test 전체 배치 추론 시간, 단건 평균 대기시간(ms/req), pickle 직렬화 크기(KB)를 측정합니다.
+    # [2차]: 모델 하나씩 시험지 2,000건을 푸는 시간과 파일 크기를 스톱워치와 저울로 측정합니다.
+    n_samples = max(len(X_test), 1)
+    for model_name, model_obj in fitted_models.items():
+        t0 = time.perf_counter()
+        _ = model_obj.predict_proba(X_test)
+        batch_ms = (time.perf_counter() - t0) * 1000.0
+        per_req_ms = batch_ms / float(n_samples)
+        model_size_kb = len(pickle.dumps(model_obj)) / 1024.0
+        m = metric_by_name[model_name]
+
+        benchmarks.append(
+            {
+                "model_name": model_name,
+                "f1_score": round(float(m["f1_score"]), 4),
+                "recall": round(float(m["recall"]), 4),
+                "roc_auc": round(float(m["roc_auc"]), 4),
+                "batch_latency_ms": round(batch_ms, 2),
+                "latency_ms_per_req": round(per_req_ms, 4),
+                "model_size_kb": round(model_size_kb, 1),
+            }
+        )
+
+    # [1차]: 서비스 우선순위별 명시적 의사결정 규칙으로 권장 모델을 선정합니다(불균형 안전선 recall>=0.70 우선).
+    # [2차]: '초저지연 속도 우선', '정확도/F1 최우선', 'SLA 균형' 세 가지 운영 상황에 맞춰 추천 모델을 확정합니다.
+    recall_safe = [b for b in benchmarks if b["recall"] >= 0.70] or benchmarks
+    eligible_for_sla = [
+        b for b in recall_safe if b["latency_ms_per_req"] <= max_latency_ms_per_req
+    ] or recall_safe
+
+    selected_by_priority = {
+        "speed_first": min(recall_safe, key=lambda b: (b["latency_ms_per_req"], b["model_size_kb"]))["model_name"],
+        "accuracy_first": max(recall_safe, key=lambda b: (b["f1_score"], b["roc_auc"]))["model_name"],
+        "balanced_sla": max(eligible_for_sla, key=lambda b: (b["f1_score"], -b["latency_ms_per_req"]))["model_name"],
+    }
+
+    priority_key_map = {
+        "speed": "speed_first",
+        "accuracy": "accuracy_first",
+        "balanced": "balanced_sla",
+    }
+    chosen_key = priority_key_map.get(service_priority, "balanced_sla")
+
+    return {
+        "active_service_priority": service_priority,
+        "sla_max_latency_ms_per_req": max_latency_ms_per_req,
+        "recommended_model": selected_by_priority[chosen_key],
+        "selected_by_priority": selected_by_priority,
+        "benchmarks": benchmarks,
     }

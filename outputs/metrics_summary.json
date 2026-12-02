@@ -215,5 +215,53 @@
     "C:\\Users\\안재현\\Documents\\24_code\\2609_codyssey\\codyssey-a5-01\\outputs\\classification_roc_auc.png",
     "C:\\Users\\안재현\\Documents\\24_code\\2609_codyssey\\codyssey-a5-01\\outputs\\feature_importance.png",
     "C:\\Users\\안재현\\Documents\\24_code\\2609_codyssey\\codyssey-a5-01\\outputs\\threshold_cost_curve.png"
-  ]
+  ],
+  "service_model_selection": {
+    "active_service_priority": "balanced",
+    "sla_max_latency_ms_per_req": 10.0,
+    "recommended_model": "RandomForest (GridSearchCV + Balanced)",
+    "selected_by_priority": {
+      "speed_first": "LogisticRegression (Balanced)",
+      "accuracy_first": "RandomForest (GridSearchCV + Balanced)",
+      "balanced_sla": "RandomForest (GridSearchCV + Balanced)"
+    },
+    "benchmarks": [
+      {
+        "model_name": "Rule-Based Baseline (6 Rules)",
+        "f1_score": 0.4993,
+        "recall": 0.7833,
+        "roc_auc": 0.8438,
+        "batch_latency_ms": 89.62,
+        "latency_ms_per_req": 0.0448,
+        "model_size_kb": 0.1
+      },
+      {
+        "model_name": "LogisticRegression (Default)",
+        "f1_score": 0.6343,
+        "recall": 0.5708,
+        "roc_auc": 0.9502,
+        "batch_latency_ms": 6.45,
+        "latency_ms_per_req": 0.0032,
+        "model_size_kb": 3.3
+      },
+      {
+        "model_name": "LogisticRegression (Balanced)",
+        "f1_score": 0.6344,
+        "recall": 0.875,
+        "roc_auc": 0.9499,
+        "batch_latency_ms": 7.78,
+        "latency_ms_per_req": 0.0039,
+        "model_size_kb": 3.3
+      },
+      {
+        "model_name": "RandomForest (GridSearchCV + Balanced)",
+        "f1_score": 0.6546,
+        "recall": 0.7542,
+        "roc_auc": 0.9407,
+        "batch_latency_ms": 34.34,
+        "latency_ms_per_req": 0.0172,
+        "model_size_kb": 4772.1
+      }
+    ]
+  }
 }

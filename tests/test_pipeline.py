@@ -8,7 +8,10 @@ import numpy as np
 import pandas as pd
 
 from src.baseline import RuleBasedCreditBaseline
-from src.classification_models import train_and_evaluate_classification
+from src.classification_models import (
+    benchmark_and_select_model,
+    train_and_evaluate_classification,
+)
 from src.config import ALPHA_GRID, RANDOM_STATE
 from src.data_pipeline import (
     AgeGroupFeatureAdder,
@@ -238,6 +241,23 @@ class TestModelsAndVisualization(unittest.TestCase):
             cost_res["default_threshold_0_50"]["total_cost"],
         )
         self.assertAlmostEqual(cost_res["theoretical_bayes_threshold"], 50.0 / 550.0, places=4)
+
+        # 평가 항목 #15: 서비스 우선순위(속도 vs 정확도) 기반 모델 선택 검증
+        sel_speed = benchmark_and_select_model(
+            fitted_models=clf_res["pipelines"],
+            metrics_list=clf_res["metrics"],
+            X_test=self.split.X_test,
+            service_priority="speed",
+        )
+        sel_acc = benchmark_and_select_model(
+            fitted_models=clf_res["pipelines"],
+            metrics_list=clf_res["metrics"],
+            X_test=self.split.X_test,
+            service_priority="accuracy",
+        )
+        self.assertEqual(len(sel_speed["benchmarks"]), 3)
+        self.assertIn(sel_speed["recommended_model"], clf_res["pipelines"])
+        self.assertIn(sel_acc["recommended_model"], clf_res["pipelines"])
 
     def test_visualizations_save_png_files(self) -> None:
         ridge_df, lasso_df = compute_alpha_coefficient_paths(

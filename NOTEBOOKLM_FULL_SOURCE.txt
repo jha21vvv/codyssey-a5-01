@@ -934,8 +934,10 @@ def train_and_evaluate_regression(
 ################################################################################
 """연체 위험 예측(분류) 모델 학습, 불균형 처리, GridSearchCV 앙상블 최적화 모듈."""
 
-# [1차]: 반환 딕셔너리와 리스트 타입 힌트를 위해 typing 모듈을 불러옵니다.
-# [2차]: 함수의 입출력 구조를 명확히 적어 두기 위한 표기 도구입니다.
+# [1차]: 반환 딕셔너리와 리스트 타입 힌트, 모델 크기 측정(pickle), 추론 시간 측정(time)을 불러옵니다.
+# [2차]: 모델의 용량(KB)과 추론 속도(ms)를 실측해 운영 환경에 맞는 모델을 고르기 위한 계측 도구입니다.
+import pickle
+import time
 from typing import Dict, List
 
 # [1차]: 수치 배열 처리를 위해 numpy를 불러옵니다.
@@ -1353,6 +1355,73 @@ def optimize_cost_based_threshold(
     }
 
 
+# [1차]: 각 분류 모델의 추론 대기시간(배치/단건 ms)과 직렬화 용량(KB)을 실측하고, 서비스 우선순위(speed/accuracy/balanced)별 최적 모델을 선택합니다.
+# [2차]: 모든 모델의 달리기 속도(ms)와 몸무게(KB)를 직접 잰 뒤, '속도 최우선' vs '정확도 최우선' 서비스 상황에 딱 맞는 선수를 자동 선발합니다.
+def benchmark_and_select_model(
+    fitted_models: Dict[str, object],
+    metrics_list: List[Dict[str, object]],
+    X_test: pd.DataFrame,
+    service_priority: str = "balanced",
+    max_latency_ms_per_req: float = 10.0,
+) -> Dict[str, object]:
+    """운영 제약(추론 대기시간·모델 리소스)을 실측하고 서비스 우선순위별 권장 모델을 결정한다."""
+    # [1차]: 모델명 기준으로 기존 성능 지표(F1, Recall, AUC)를 빠르게 조회할 딕셔너리를 구성합니다.
+    # [2차]: 모델 이름으로 F1·AUC 성적을 바로 찾아볼 수 있는 색인표를 만듭니다.
+    metric_by_name = {str(m["model_name"]): m for m in metrics_list}
+    benchmarks: List[Dict[str, object]] = []
+
+    # [1차]: 각 모델에 대해 Test 전체 배치 추론 시간, 단건 평균 대기시간(ms/req), pickle 직렬화 크기(KB)를 측정합니다.
+    # [2차]: 모델 하나씩 시험지 2,000건을 푸는 시간과 파일 크기를 스톱워치와 저울로 측정합니다.
+    n_samples = max(len(X_test), 1)
+    for model_name, model_obj in fitted_models.items():
+        t0 = time.perf_counter()
+        _ = model_obj.predict_proba(X_test)
+        batch_ms = (time.perf_counter() - t0) * 1000.0
+        per_req_ms = batch_ms / float(n_samples)
+        model_size_kb = len(pickle.dumps(model_obj)) / 1024.0
+        m = metric_by_name[model_name]
+
+        benchmarks.append(
+            {
+                "model_name": model_name,
+                "f1_score": round(float(m["f1_score"]), 4),
+                "recall": round(float(m["recall"]), 4),
+                "roc_auc": round(float(m["roc_auc"]), 4),
+                "batch_latency_ms": round(batch_ms, 2),
+                "latency_ms_per_req": round(per_req_ms, 4),
+                "model_size_kb": round(model_size_kb, 1),
+            }
+        )
+
+    # [1차]: 서비스 우선순위별 명시적 의사결정 규칙으로 권장 모델을 선정합니다(불균형 안전선 recall>=0.70 우선).
+    # [2차]: '초저지연 속도 우선', '정확도/F1 최우선', 'SLA 균형' 세 가지 운영 상황에 맞춰 추천 모델을 확정합니다.
+    recall_safe = [b for b in benchmarks if b["recall"] >= 0.70] or benchmarks
+    eligible_for_sla = [
+        b for b in recall_safe if b["latency_ms_per_req"] <= max_latency_ms_per_req
+    ] or recall_safe
+
+    selected_by_priority = {
+        "speed_first": min(recall_safe, key=lambda b: (b["latency_ms_per_req"], b["model_size_kb"]))["model_name"],
+        "accuracy_first": max(recall_safe, key=lambda b: (b["f1_score"], b["roc_auc"]))["model_name"],
+        "balanced_sla": max(eligible_for_sla, key=lambda b: (b["f1_score"], -b["latency_ms_per_req"]))["model_name"],
+    }
+
+    priority_key_map = {
+        "speed": "speed_first",
+        "accuracy": "accuracy_first",
+        "balanced": "balanced_sla",
+    }
+    chosen_key = priority_key_map.get(service_priority, "balanced_sla")
+
+    return {
+        "active_service_priority": service_priority,
+        "sla_max_latency_ms_per_req": max_latency_ms_per_req,
+        "recommended_model": selected_by_priority[chosen_key],
+        "selected_by_priority": selected_by_priority,
+        "benchmarks": benchmarks,
+    }
+
+
 ################################################################################
 # FILE: src/visualization.py
 ################################################################################
@@ -1702,7 +1771,10 @@ from typing import Dict, List
 # [1차]: 프로젝트의 각 책임 모듈(베이스라인, 분류, 설정, 전처리, 회귀, 시각화)을 불러옵니다.
 # [2차]: 각 부서 전문가(심사규칙·전처리·회귀·분류·디자이너)를 총지휘 본부로 소집합니다.
 from src.baseline import RuleBasedCreditBaseline
-from src.classification_models import train_and_evaluate_classification
+from src.classification_models import (
+    benchmark_and_select_model,
+    train_and_evaluate_classification,
+)
 from src.config import DEFAULT_DATA_PATH, DEFAULT_OUTPUT_DIR, RANDOM_STATE, TEST_SIZE
 from src.data_pipeline import load_finance_data, split_dataset
 from src.regression_models import train_and_evaluate_regression
@@ -1743,6 +1815,7 @@ def run_full_pipeline(
     data_path: Path = DEFAULT_DATA_PATH,
     output_dir: Path = DEFAULT_OUTPUT_DIR,
     skip_plots: bool = False,
+    service_priority: str = "balanced",
 ) -> Dict[str, object]:
     """데이터 로드부터 베이스라인/회귀/분류 모델 학습, 시각화, 요약 JSON 저장까지 일괄 수행한다."""
     # [1차]: CSV를 검증 로드한 뒤 시드 42 고정 8:2 계층 분할로 Train/Test를 격리합니다.
@@ -1779,6 +1852,18 @@ def run_full_pipeline(
     # [1차]: 베이스라인 성적과 ML 분류 모델 3종 성적을 단일 비교 리스트로 결합합니다.
     # [2차]: 사람 규칙과 AI 모델 3명의 성적표를 한 줄로 나란히 세워 비교 준비를 마칩니다.
     all_clf_comparison = [baseline_metrics] + clf_results["metrics"]
+
+    # [1차]: 운영 제약(추론 대기시간·모델 리소스)을 실측하고 서비스 우선순위(정확도 vs 속도)에 따른 권장 모델을 결정합니다.
+    # [2차]: 모든 모델의 속도와 용량을 측정한 뒤 현재 서비스 목표(속도/정확도/균형)에 맞는 운영 모델을 자동 선정합니다.
+    all_clf_models = {"Rule-Based Baseline (6 Rules)": baseline}
+    all_clf_models.update(clf_results["pipelines"])
+    service_model_selection = benchmark_and_select_model(
+        fitted_models=all_clf_models,
+        metrics_list=all_clf_comparison,
+        X_test=dataset.X_test,
+        service_priority=service_priority,
+        max_latency_ms_per_req=10.0,
+    )
 
     # [1차]: 결과 저장 폴더를 생성하고 skip_plots가 False이면 필수 4종 PNG 차트를 저장합니다.
     # [2차]: 결과물 보관함을 만들고 디자이너에게 4장의 핵심 그래프를 그려 달라고 지시합니다.
@@ -1836,6 +1921,7 @@ def run_full_pipeline(
         "top_feature_importance": clf_results["feature_importance"].head(6).to_dict(orient="records"),
         "ensemble_bias_variance_study": clf_results["bias_variance_study"],
         "cost_based_threshold_analysis": cost_summary,
+        "service_model_selection": service_model_selection,
         "generated_plots": generated_plots,
     }
 
@@ -1921,6 +2007,12 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="차트 이미지 생성을 생략하고 지표 계산만 수행",
     )
+    parser.add_argument(
+        "--service-priority",
+        choices=["speed", "accuracy", "balanced"],
+        default="balanced",
+        help="운영 서비스 우선순위 정책 선택 (speed: 초저지연, accuracy: 정확도 최우선, balanced: SLA 균형)",
+    )
     return parser.parse_args()
 
 
@@ -1934,6 +2026,7 @@ def main() -> None:
         data_path=args.data,
         output_dir=args.output_dir,
         skip_plots=args.skip_plots,
+        service_priority=args.service_priority,
     )
     _print_console_report(summary)
 
